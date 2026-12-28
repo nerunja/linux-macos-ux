@@ -8,7 +8,7 @@ var pad = null;                // { window, before, own }
 function rect(r) { return { x: r.x, y: r.y, width: r.width, height: r.height }; }
 function isOwn(w) { // on Wayland the terminal cannot be given a class, so its title has to do
     var c = String(w.resourceClass).toLowerCase();
-    return c === CLASS || /^(xfce4-terminal|org.kde.konsole)$/.test(c) && /^Scratchpad( — Konsole)?$/.test(w.caption);
+    return c === CLASS || /^(xfce4-terminal|konsole|org\.kde\.konsole)$/.test(c) && /^Scratchpad( — Konsole)?$/.test(w.caption);
 }
 
 function place() {
@@ -92,7 +92,7 @@ registerShortcut("lmux Scratchpad Send", "Scratchpad: put this window in, or tak
 function adopt(w) { if (!pad && isOwn(w) && w.normalWindow) take(w); }
 workspace.windowAdded.connect(function (w) {
     adopt(w);
-    if (String(w.resourceClass) === "org.kde.konsole") w.captionChanged.connect(function () { adopt(w); }); // it gets its title later
+    if (/konsole$/.test(String(w.resourceClass))) w.captionChanged.connect(function () { adopt(w); }); // it gets its title later
 });
 workspace.windowRemoved.connect(function (w) { if (pad && pad.window === w) { pad = null; placing.stop(); } });
 // Pick the scratchpad terminal up again after KWin restarts.
