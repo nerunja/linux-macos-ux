@@ -7,27 +7,22 @@ cfg="${XDG_CONFIG_HOME:-$HOME/.config}"
 [ -e "$cfg/linux-macos-ux/spotlight.rasi" ] || { echo "Run scripts/setup-search.sh first" >&2; exit 1; }
 
 taken=0
-key() { # key, command
-  local path="/commands/custom/$1" old
-  old="$(xfconf-query -c xfce4-keyboard-shortcuts -p "$path" 2>/dev/null || true)"
-  if [ -n "$old" ] && [ "$old" != "$2" ]; then echo "$1 already runs: $old. Not changed." >&2; taken=1; return 0; fi
-  xfconf-query -c xfce4-keyboard-shortcuts -p "$path" -n -t string -s "$2"
-}
+. "$here/scripts/key.sh"
 # Super+Shift+Z: KWin's zone editor. Set first, as it had Super+Z before. 0x12000000 is Super+Shift, 0x5a is Z.
 busctl --user call org.kde.kglobalaccel /kglobalaccel org.kde.KGlobalAccel setForeignShortcutKeys 'asa(ai)' \
   4 kwin "Edit Tiles" KWin "Edit Tiles" 1 4 $((0x12000000 + 0x5a)) 0 0 0 >/dev/null ||
   { echo "Super+Shift+Z not set: KWin's shortcut service is not running" >&2; taken=1; }
 
-key '<Super>z' "$here/bin/snap"
-key '<Super>v' "$here/bin/clipboard"
-key '<Shift><Super>v' "$here/bin/snippets"
-key '<Super>period' "$here/bin/emoji"
-key '<Shift><Super>r' "$here/bin/app-rules"
-key '<Super>o' "$here/bin/workspace"
-key '<Super>Escape' "$here/bin/quick-settings"
-key '<Super>Print' "$here/bin/capture"
-key '<Shift><Super>f' "$here/bin/focus-mode toggle"
-for n in 1 2 3 4 5 6 7 8 9; do key "<Alt><Super>$n" "$here/bin/jump $n"; done
+key '<Super>z' "$here/bin/snap" || taken=1
+key '<Super>v' "$here/bin/clipboard" || taken=1
+key '<Shift><Super>v' "$here/bin/snippets" || taken=1
+key '<Super>period' "$here/bin/emoji" || taken=1
+key '<Shift><Super>r' "$here/bin/app-rules" || taken=1
+key '<Super>o' "$here/bin/workspace" || taken=1
+key '<Super>Escape' "$here/bin/quick-settings" || taken=1
+key '<Super>Print' "$here/bin/capture" || taken=1
+key '<Shift><Super>f' "$here/bin/focus-mode toggle" || taken=1
+for n in 1 2 3 4 5 6 7 8 9; do key "<Alt><Super>$n" "$here/bin/jump $n" || taken=1; done
 
 # Zones for dragging with Shift held: halves and quarters, unless the user has drawn their own.
 if ! grep -s '^tiles=' "$cfg/kwinrc" | grep -qvF 'tiles={"layoutDirection":"horizontal","tiles":[{"width":0.25},{"width":0.5},{"width":0.25}]}'; then

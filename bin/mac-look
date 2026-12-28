@@ -33,7 +33,7 @@ on() {
     *) echo "Choose light or dark" >&2; exit 2 ;;
   esac
   for d in "themes/$gtk" "icons/$icons" "aurorae/themes/$win"; do
-    [ -d "$data/$d" ] || { echo "Install the theme first: scripts/install-mac-theme.sh" >&2; exit 1; }
+    [ -d "$data/$d" ] || { echo "Install the theme first: $(realpath "$(dirname "$0")/..")/scripts/install-mac-theme.sh" >&2; exit 1; }
   done
   is_on || save
   setx /Net/ThemeName "$gtk"

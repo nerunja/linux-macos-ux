@@ -8,15 +8,10 @@ install -Dm644 "$here/config/rofi/spotlight.rasi" "$theme"
 for f in shortcuts files; do install -m644 "$here/config/rofi/$f.rasi" "$(dirname "$theme")/$f.rasi"; done
 exclude="$(dirname "$theme")/search-exclude"
 [ -e "$exclude" ] || install -m644 "$here/config/search-exclude" "$exclude"   # yours to edit
-bind() { # key, command
-  local path="/commands/custom/$1" old
-  old="$(xfconf-query -c xfce4-keyboard-shortcuts -p "$path" 2>/dev/null || true)"
-  if [ -n "$old" ] && [ "$old" != "$2" ] && [ "$old" != "rofi -show combi -theme $theme" ]; then
-    echo "$1 already runs: $old. Not changed." >&2; return 1
-  fi
-  xfconf-query -c xfce4-keyboard-shortcuts -p "$path" -n -t string -s "$2"
-}
-bind '<Super>space' "$here/bin/spotlight"
-bind '<Shift><Super>space' "$here/bin/spotlight --files"
-bind '<Super>k' "$here/bin/shortcuts"
+. "$here/scripts/key.sh"
+old="$(xfconf-query -c xfce4-keyboard-shortcuts -p '/commands/custom/<Super>space' 2>/dev/null || true)"
+if [ "$old" = "rofi -show combi -theme $theme" ]; then xfconf-query -c xfce4-keyboard-shortcuts -p '/commands/custom/<Super>space' -r; fi  # an early version
+key '<Super>space' "$here/bin/spotlight"
+key '<Shift><Super>space' "$here/bin/spotlight --files"
+key '<Super>k' "$here/bin/shortcuts"
 echo "Ready: Super+Space to search apps, Super+Shift+Space for files, Super+K for the shortcut list."

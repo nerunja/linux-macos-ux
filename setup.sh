@@ -34,9 +34,13 @@ packages=(
   # Quick Look, text from the screen and recording
   gir1.2-gtksource-4 gir1.2-gstreamer-1.0 gstreamer1.0-gtk3 gstreamer1.0-plugins-base gstreamer1.0-plugins-good
   gstreamer1.0-libav poppler-utils unzip ffmpeg tesseract-ocr tesseract-ocr-eng
-  # to build the answers row in the search
-  gcc libc6-dev pkgconf libglib2.0-dev libcairo2-dev
 )
+# To build the answers row in the search. The .deb brings it ready-made for one version of rofi.
+building=(gcc libc6-dev pkgconf libglib2.0-dev libcairo2-dev)
+built() { [ "$(cat "$here/answers/built/built-for" 2>/dev/null)" = "$(stat -Lc '%s %Y' "$(command -v rofi)" 2>/dev/null)" ]; }
+built || packages+=("${building[@]}")
+undo="$here/scripts/undo.sh" again="this"
+[ "$here" != /usr/lib/linux-macos-ux ] || { undo="linux-macos-ux undo"; again="linux-macos-ux setup"; }
 die() { echo "$*" >&2; exit 1; }
 say() { printf '\n== %s\n' "$*"; }
 notes=()
@@ -48,7 +52,7 @@ ask() { local a; [ "$yes" = 0 ] || return 1; read -r -p "$1 [y/N] " a && [[ "$a"
 missing() { local p; for p in "$@"; do [ "$(dpkg-query -W -f '${db:Status-Status}' "$p" 2>/dev/null)" = installed ] || echo "$p"; done; }
 kwin_runs() { busctl --user status org.kde.KWin >/dev/null 2>&1; }
 login_command() { xfconf-query -c xfce4-session -p /sessions/Failsafe/Client0_Command 2>/dev/null | tail -n +3; }
-at_login() { login_command | grep -qxF "$here/bin/start-wm"; }
+at_login() { login_command | grep -qF "$1/bin/start-wm"; }
 
 [ "$(id -u)" != 0 ] || die "Run this as yourself, not with sudo. It asks for your password when it installs packages."
 command -v apt-get >/dev/null || die "This needs Xubuntu (apt was not found)."
@@ -59,7 +63,7 @@ mapfile -t need < <(missing "${packages[@]}")
 if [ "$check" = 1 ]; then
   if [ "${#need[@]}" -gt 0 ]; then echo "Packages to install: ${need[*]}"; else echo "Packages: all installed"; fi
   if kwin_runs; then echo "KWin: running"; else echo "KWin: not running"; fi
-  if at_login; then echo "Login: starts KWin from $here"; else echo "Login: $(login_command | head -1), so setup has not finished here"; fi
+  if at_login "$here"; then echo "Login: starts KWin from $here"; else echo "Login: $(login_command | head -1), so setup has not finished here"; fi
   exit 0
 fi
 
@@ -78,12 +82,12 @@ if [ "${#need[@]}" -gt 0 ]; then
     apt-cache show "$p" >/dev/null 2>&1 || die "Ubuntu has no package called $p here. This was made for Ubuntu 26.04; this is $(. /etc/os-release; echo "$PRETTY_NAME")."
   done
   opts=(); [ "$yes" = 0 ] || opts=(-y)
-  sudo apt-get install --no-install-recommends "${opts[@]}" "${need[@]}" || die "The packages were not installed, so nothing was changed. Run this again to go on."
+  sudo apt-get install --no-install-recommends "${opts[@]}" "${need[@]}" || die "The packages were not installed, so nothing was changed. Run $again again to go on."
 fi
 
 # The login command is set last, so it tells whether an earlier run got to the end. If so, your own changes to corners,
 # workspaces and window keys are left alone.
-first=1; ! at_login || first=0
+first=1; ! at_login "$here" && ! at_login linux-macos-ux || first=0   # or from another copy of this
 if [ "$first" = 1 ]; then
   say "Saving your current settings"
   "$here/scripts/backup.sh" || die "The settings could not be saved, so nothing was changed."
@@ -98,7 +102,7 @@ if ! kwin_runs; then
     "$here/bin/wm-switch" kwin
   fi
   for _ in $(seq 20); do ! kwin_runs || break; sleep .5; done
-  kwin_runs || die "You are on xfwm4, and nothing starts KWin at login. Run this again to try once more."
+  kwin_runs || die "You are on xfwm4, and nothing starts KWin at login. Run $again again to try once more."
   sleep 2
 fi
 mkdir -p "$cfg/linux-macos-ux"
@@ -110,27 +114,14 @@ for s in tiling desk stage snapbar; do step "$s" "$here/$s/install.sh"; done
 
 say "Search, keys and tools"
 step "Search" "$here/scripts/setup-search.sh"
-step "Sums in the search" "$here/answers/install.sh"
-# Thunar's background process rewrites its key file when it ends, so Quick Look needs it stopped for a moment.
-thunar=0
-thunar_windows() {
-  /usr/bin/python3 - 2>/dev/null <<'P'
-import sys, gi
-gi.require_version("Wnck", "3.0")
-from gi.repository import Wnck
-s = Wnck.Screen.get_default(); s.force_update()
-sys.exit(0 if any((w.get_class_group_name() or "").lower() == "thunar" for w in s.get_windows()) else 1)
-P
-}
-if pgrep -u "$UID" -x -i thunar >/dev/null && ! grep -qs 'uca-action-lmux-quick-look" "space"' "$cfg/Thunar/accels.scm"; then
-  if thunar_windows && [ "$yes" = 0 ]; then read -r -p "Close the file manager's windows, then press Enter. " _; fi
-  if ! thunar_windows; then
-    thunar=1; thunar -q
-    for _ in $(seq 20); do pgrep -u "$UID" -x -i thunar >/dev/null || break; sleep .25; done
-  fi
+built || step "Sums in the search" "$here/answers/install.sh"
+. "$here/scripts/thunar.sh"
+if ! grep -qs 'uca-action-lmux-quick-look" "space"' "$cfg/Thunar/accels.scm"; then
+  if [ "$yes" = 0 ] && thunar_runs && thunar_windows; then read -r -p "Close the file manager's windows, then press Enter. " _; fi
+  thunar_stop || true
 fi
 step "Keys and tools" "$here/scripts/setup-extras.sh"
-[ "$thunar" = 0 ] || setsid -f thunar --daemon >/dev/null 2>&1 </dev/null
+thunar_start
 
 if [ "$dock" = 1 ]; then say "Dock"; step "The dock" "$here/bin/dock" on; fi
 if [ "$look" != ask ]; then
@@ -139,12 +130,18 @@ if [ "$look" != ask ]; then
   else notes+=("The WhiteSur theme was not downloaded"); fi
 fi
 
+if [ -e "$cfg/linux-macos-ux/look-auto" ]; then   # its timer names this folder
+  read -r day night < "$cfg/linux-macos-ux/look-auto"; step "Automatic colours" "$here/bin/mac-look" auto on "$day" "$night"
+fi
+
 say "At login"
-now="$(login_command | head -1)"
+now="$(login_command | tr '\n' ' ')"
 case "$now" in
-  xfwm4|*/bin/start-wm)
-    xfconf-query -c xfce4-session -p /sessions/Failsafe/Client0_Command -n -a -t string -s "$here/bin/start-wm" ||
-      notes+=("KWin will not start at login; run this again") ;;
+  xfwm4*|*/bin/start-wm*)
+    # through sh, so there is still a window manager if this folder or package is ever removed
+    xfconf-query -c xfce4-session -p /sessions/Failsafe/Client0_Command -n -a -t string -s sh -t string -s -c \
+      -t string -s "[ -x '$here/bin/start-wm' ] && exec '$here/bin/start-wm'; exec xfwm4 --replace" ||
+      notes+=("KWin will not start at login; run $again again") ;;
   *) notes+=("Login starts '$now' rather than xfwm4, so that was left alone and KWin will not start by itself") ;;
 esac
 if [ "$(xfconf-query -c xfce4-session -p /general/SaveOnExit 2>/dev/null)" = true ]; then
@@ -153,8 +150,9 @@ fi
 if [ "${#notes[@]}" -gt 0 ]; then
   echo "Done, except for:"
   printf '  - %s\n' "${notes[@]}"
-  echo "It is safe to run this again."
+  echo "It is safe to run $again again."
   exit 1
 fi
-echo "Done. Super+Space searches, Super+K lists the keys. Keep this folder: the desktop runs from it."
-echo "To go back: scripts/undo.sh"
+keep="Keep this folder: the desktop runs from it."; [ "$here" != /usr/lib/linux-macos-ux ] || keep=""
+echo "Done. Super+Space searches, Super+K lists the keys. $keep"
+echo "To go back: $undo"

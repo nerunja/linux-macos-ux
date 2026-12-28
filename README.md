@@ -26,32 +26,47 @@ Built and used on Ubuntu 26.04 with Xfce 4.20 and KWin 6.6, on one screen.
 
 ## Setup
 
-On a new Xubuntu 26.04, open a terminal on the desktop:
+On Xubuntu 26.04 (64-bit Intel or AMD), download the `.deb` from the
+[latest release](https://github.com/nerunja/linux-macos-ux/releases/latest). Then, in a terminal on the desktop:
 
 ```bash
-sudo apt install git gh
-gh auth login          # the repository is private
-gh repo clone nerunja/linux-macos-ux ~/ws/git/nerunja/linux-macos-ux
-~/ws/git/nerunja/linux-macos-ux/setup.sh
+sudo apt install ~/Downloads/linux-macos-ux_*_amd64.deb
+linux-macos-ux setup       # as yourself, without sudo
 ```
 
-`setup.sh` asks whether you want the dock and the Mac look, installs the packages, saves your current settings, then tries KWin.
-Press Enter to keep it; after 60 seconds without an answer it goes back to xfwm4 and stops. The rest needs no answers, except that
-it may ask you to close the file manager's windows. Nothing needs a new login.
+Setup asks whether you want the dock and the Mac look, saves your current settings, then tries KWin. Press Enter to keep it; after
+60 seconds without an answer it goes back to xfwm4 and stops. The rest needs no answers, except that it may ask you to close the
+file manager's windows. Nothing needs a new login.
 
 | Command | What it does |
 |---|---|
-| `./setup.sh --check` | Say what is missing, and change nothing |
-| `./setup.sh --yes` | Ask nothing; leaves out the dock and Mac look, and does not wait for you to confirm KWin |
-| `./setup.sh --yes --dock --mac-look=dark` | The same, with those two |
+| `linux-macos-ux setup --check` | Say what is missing, and change nothing |
+| `linux-macos-ux setup --yes` | Ask nothing; leaves out the dock and Mac look, and does not wait for you to confirm KWin |
+| `linux-macos-ux setup --yes --dock --mac-look=dark` | The same, with those two |
+| `linux-macos-ux undo` | Take everything off your desktop again; do this before `sudo apt remove linux-macos-ux` |
+| `linux-macos-ux help` | The other commands |
 
-Run it again after an update, after a step failed, or if rofi gets a new version. Once it has finished, later runs keep the corners,
-workspaces and window keys you changed. Keep the folder where it is: the keys and the login command point into it.
+To update, install the newer `.deb` and run setup again. Also run it after a step failed, or if rofi gets a new version; it then
+builds the part for sums in the search again. Later runs keep the corners, workspaces and window keys you changed.
 
-Snippets, layouts, saved workspaces and other choices are in `~/.config/linux-macos-ux`, not in the repository.
+Snippets, layouts, saved workspaces and other choices are in `~/.config/linux-macos-ux`, not in the package or repository.
 
-`setup.sh` makes Xfce start `bin/start-wm` at login. That uses the window manager chosen with `wm-switch`, and falls back to
-xfwm4 if KWin is missing or crashes. The separate steps are in `scripts/` and in each part's `install.sh`.
+### From the repository
+
+To change the code, use a clone instead. `setup.sh` takes the same options, and installs the packages itself:
+
+```bash
+sudo apt install git
+git clone https://github.com/nerunja/linux-macos-ux.git
+linux-macos-ux/setup.sh
+```
+
+Keep that folder where it is: the keys and the login command point into it. Running the setup of the other copy, package or clone,
+moves them over. Keep `linux-macos-ux` in the folder's name for that. Elsewhere in this README, `bin/dock` and the like are paths in
+the clone; with the package, use `linux-macos-ux dock`, and `/usr/lib/linux-macos-ux/` for the rest.
+
+Setup makes Xfce start `bin/start-wm` at login. That uses the window manager chosen with `wm-switch`, and falls back to
+xfwm4 if KWin or the whole folder is missing, or if KWin crashes. The separate steps are in `scripts/` and in each part's `install.sh`.
 
 The dock and Mac look can also be [added later](#dock-and-mac-look). After changing the code, run the
 matching `install.sh` again to load it. To remove everything, see [Undo](#undo).
@@ -264,7 +279,7 @@ and window buttons, and `off` restores them. Snap apps and apps that draw their 
 
 To go back for now, run `bin/wm-switch xfwm4`; `bin/wm-switch kwin` returns.
 
-To remove everything, run `scripts/undo.sh`. It says what it will do and asks first. It turns everything off, goes back to
+To remove everything, run `linux-macos-ux undo`, or `scripts/undo.sh` in a clone. It says what it will do and asks first. It turns everything off, goes back to
 xfwm4, and takes away the keys, search entries, KWin scripts, app rules, clipboard recorder and Quick Look. If it asks you to
 close Thunar, do so and run it again. It keeps the packages, the WhiteSur files, KWin's own settings, and your snippets and
 layouts in `~/.config/linux-macos-ux`. If tiling is on, windows stay where it put them.
@@ -282,6 +297,7 @@ The settings saved by `scripts/backup.sh` are in `~/.local/share/linux-macos-ux/
 | `config/` | Search window styles and the default list of folders to skip |
 | `tiling/`, `desk/`, `stage/`, `snapbar/` | KWin scripts: tiling and snapping; scratchpad and workspace keys; Stage Manager; layouts at the top edge |
 | `answers/` | rofi add-on for sums and conversions |
+| `packaging/` | `build-deb.sh VERSION` builds the `.deb` from the last commit into `dist/`; run it on Ubuntu 26.04 |
 
 ## Tests
 

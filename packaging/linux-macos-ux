@@ -1,0 +1,26 @@
+#!/bin/sh
+# linux-macos-ux COMMAND: the commands of the linux-macos-ux package.
+root=/usr/lib/linux-macos-ux
+command="${1:-help}"
+[ "$#" = 0 ] || shift
+case "$command" in
+  setup) exec "$root/setup.sh" "$@" ;;
+  undo) exec "$root/scripts/undo.sh" "$@" ;;
+  theme) exec "$root/scripts/install-mac-theme.sh" "$@" ;;
+  --version|version) exec dpkg-query -W -f '${Version}\n' linux-macos-ux ;;
+  help|-h|--help)
+    cat <<T
+linux-macos-ux setup [--check|--yes|--dock|--mac-look[=dark]]   set up your desktop; safe to run again, also after an update
+linux-macos-ux undo                     take everything off your desktop again; do this before removing the package
+linux-macos-ux theme                    download the theme for the Mac look
+linux-macos-ux dock on|off|...          the dock
+linux-macos-ux mac-look on|off|...      the Mac look
+linux-macos-ux wm-switch kwin|xfwm4     change window manager
+linux-macos-ux shortcuts --print        all keys
+Run these as yourself, without sudo. Also: $(cd "$root/bin" && echo * | sed 's/ *\(dock\|mac-look\|wm-switch\|shortcuts\|start-wm\|__pycache__\)//g')
+T
+    ;;
+  */*|.*) echo "Unknown command: $command (see linux-macos-ux help)" >&2; exit 2 ;;
+  *) [ -x "$root/bin/$command" ] || { echo "Unknown command: $command (see linux-macos-ux help)" >&2; exit 2; }
+     exec "$root/bin/$command" "$@" ;;
+esac

@@ -25,7 +25,8 @@ APPS = CACHE + "/rofi3.druncache"
 FILES = CACHE + "/linux-macos-ux/recent-files"
 EXCLUDE = CONFIG + "/search-exclude"
 KEEP = 25
-ADDONS = (os.environ.get("XDG_DATA_HOME") or HOME + "/.local/share") + "/linux-macos-ux/rofi"
+ADDONS = ((os.environ.get("XDG_DATA_HOME") or HOME + "/.local/share") + "/linux-macos-ux/rofi",
+          f"{Path(__file__).resolve().parent.parent}/answers/built")  # built on this computer, or by the package
 GEAR_ICON = f'icon-settings {{ filename: "{Path(__file__).resolve().parent.parent}/config/rofi/gear.svg"; }}'
 OPEN_FOLDER, SWITCH, LOOK, GEAR = 10, 11, 12, 18  # rofi's exit codes for custom keys 1, 2, 3 and 9
 
@@ -71,13 +72,14 @@ def replace(path, text):
 
 def answers():
     """rofi options for the row that answers sums, if answers/install.sh built it for this rofi."""
-    try:
-        s = os.stat(shutil.which("rofi"))
-        with open(ADDONS + "/built-for", encoding="utf-8") as f:
-            if f.read().split() == [str(s.st_size), str(int(s.st_mtime))]:
-                return ["-plugin-path", ADDONS, "-combi-modes", "drun,window,answers"]
-    except (OSError, TypeError):
-        pass
+    for folder in ADDONS:
+        try:
+            s = os.stat(shutil.which("rofi"))
+            with open(folder + "/built-for", encoding="utf-8") as f:
+                if f.read().split() == [str(s.st_size), str(int(s.st_mtime))]:
+                    return ["-plugin-path", folder, "-combi-modes", "drun,window,answers"]
+        except (OSError, TypeError):
+            pass
     return []
 
 

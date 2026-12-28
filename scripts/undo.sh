@@ -18,7 +18,9 @@ if [ "${1:-}" != --yes ]; then
   read -r -p "Type yes to go on: " a
   [ "$a" = yes ] || { echo "Nothing was changed."; exit 1; }
 fi
+again=setup.sh; [ "$here" != /usr/lib/linux-macos-ux ] || again="linux-macos-ux setup"
 bad=0
+. "$here/scripts/thunar.sh"
 step() { # what, command...
   local what="$1" out; shift
   if out="$("$@" 2>&1 </dev/null)"; then echo "ok    $what"; else echo "FAIL  $what: ${out##*$'\n'}"; bad=1; fi
@@ -28,7 +30,7 @@ keys() {
   all="$(xfconf-query -c xfce4-keyboard-shortcuts -lv)" || return 1
   while read -r path command; do
     case "$path $command" in
-      "/commands/custom/"*" $here/bin/"*) xfconf-query -c xfce4-keyboard-shortcuts -p "$path" -r || return 1 ;;
+      "/commands/custom/"*" $here/bin/"* | "/commands/custom/"*linux-macos-ux*/bin/*) xfconf-query -c xfce4-keyboard-shortcuts -p "$path" -r || return 1 ;;
     esac
   done <<< "$all"
 }
@@ -41,13 +43,13 @@ recorder() {
 }
 login() {
   # only if it is ours; the list is what Xfce ships
-  xfconf-query -c xfce4-session -p /sessions/Failsafe/Client0_Command 2>/dev/null | grep -qF "$here/bin/start-wm" || return 0
+  xfconf-query -c xfce4-session -p /sessions/Failsafe/Client0_Command 2>/dev/null | grep -qF /bin/start-wm || return 0
   xfconf-query -c xfce4-session -p /sessions/Failsafe/Client0_Command -n -a -t string -s xfwm4 -t string -s --replace
 }
 thunar_() {
   local f="$cfg/Thunar"
   grep -qs lmux-quick-look "$f/uca.xml" "$f/accels.scm" || return 0
-  if pgrep -u "$UID" -x -i thunar >/dev/null; then echo "close its windows, run 'thunar -q', then run this again"; return 1; fi
+  thunar_stop || { echo "close the file manager's windows, then run this again"; return 1; }
   /usr/bin/python3 - "$f" <<'P'
 import re, sys
 def edit(path, change):
@@ -56,6 +58,9 @@ def edit(path, change):
 edit(sys.argv[1] + "/uca.xml", lambda t: re.sub(r"<action>(?:(?!</action>).)*<unique-id>lmux-quick-look</unique-id>.*?</action>\n?", "", t, flags=re.S))
 edit(sys.argv[1] + "/accels.scm", lambda t: "".join(l for l in t.splitlines(True) if "lmux-quick-look" not in l))
 P
+  local done=$?
+  thunar_start
+  return $done
 }
 scripts_() {
   local s
@@ -78,4 +83,4 @@ step "xfwm4 at login" login
 step "xfwm4 now" "$here/bin/wm-switch" xfwm4
 step "KWin scripts removed" scripts_
 step "search entries removed" entries
-if [ "$bad" = 0 ]; then echo "Done. To set it up again, run setup.sh."; else echo "Some steps failed; it is safe to run this again."; exit 1; fi
+if [ "$bad" = 0 ]; then echo "Done. To set it up again, run $again."; else echo "Some steps failed; it is safe to run this again."; exit 1; fi
