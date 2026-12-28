@@ -1,28 +1,264 @@
 # linux-macos-ux
 
-macOS-style window features on Xubuntu: Xfce for the panels and menu, KWin (X11) as the window manager.
-Built and used on Ubuntu 26.04 with Xfce 4.20 and KWin 6.6, on one screen.
+**The best ideas from macOS, Windows, Hyprland and Omarchy, together on your Xfce desktop.**
 
-| Feature | How to use it |
+Stage Manager and hot corners from the Mac. Snap layouts and clipboard history from Windows. Tiling and a scratchpad from
+Hyprland and Omarchy. Keep the light, familiar Xfce you already have, and give its windows superpowers.
+
+![Tiling, Stage Manager, the window overview and search, one after the other](docs/images/demo.gif)
+
+**[Download the .deb](https://github.com/nerunja/linux-macos-ux/releases/latest)** · [Set it up](#setup) · [Read the guide](docs/guide.md)
+
+> [!IMPORTANT]
+> **Tested only on Xfce with X11**: Xubuntu 26.04, Xfce 4.20 and KWin 6.6, on one screen. **Wayland is not tested**, so how it
+> performs there is unknown, and some parts rely on X11. Other desktops, such as GNOME or Plasma, are not tested either.
+
+## Why you might like it
+
+- **One desktop, the best of each.** Nothing to choose between: use the parts you like and ignore the rest.
+- **Everything has a key.** Super+K lists them all, and you can search the list.
+- **Try it without risk.** Setup saves your settings and lets you test the new window manager first. One command takes it all off again.
+- **Private.** Search, clipboard history and text recognition run on your computer. Nothing you type or copy is sent anywhere.
+
+## A mix, not a copy
+
+It began with macOS features, hence the name, and grew from there:
+
+| Inspired by | What you get |
 |---|---|
-| [Hot corners](#hot-corners) | Push the pointer into a corner of the screen |
-| [Tiling](#tiling), all apps or only the current one | Super+Alt+T, Super+Alt+C |
-| [Stage Manager](#stage-manager) | Super+A |
-| [Scratchpad and workspace keys](#scratchpad-workspace-keys-and-shortcut-list) | Super+S, Super+1 to 4 |
-| [Search](#search) for apps, sums and conversions, or for files | Super+Space, Super+Shift+Space |
-| [Clipboard history](#clipboard-history) and [snippets](#snippets-and-emoji) | Super+V, Super+Shift+V |
-| [Emoji and symbols](#snippets-and-emoji) | Super+. |
-| [Snap layouts](#snap-layouts) | Super+Z, or drag a window to the top edge, or with Shift held |
-| [App rules](#app-rules) | Super+Shift+R |
-| [Saved workspaces](#saved-workspaces) | Super+O |
-| [Go to an app](#go-to-an-app) | Super+Alt+1 to 9 |
-| [Quick settings and power](#quick-settings-and-focus-mode) | Super+Esc |
-| [Focus mode](#quick-settings-and-focus-mode) | Super+Shift+F |
-| [Screenshots, text, colours and recording](#screenshots-text-and-recording) | Super+Print |
-| [Quick Look](#quick-look) | Space in the file manager |
-| [Dock and Mac look](#dock-and-mac-look) | Super+Space, then the gear or Alt+S |
-| [Settings](#settings) | Super+Space, then the gear or Alt+S |
-| List of all shortcuts | Super+K |
+| **macOS** | Hot corners, Stage Manager, Spotlight-style search, Quick Look, the dock and the Mac look |
+| **Windows** | Snap layouts, snapping by dragging, clipboard history, the emoji picker, quick settings, and your own drag zones |
+| **Hyprland and Omarchy** | Automatic tiling, the scratchpad, workspace keys and a searchable list of all shortcuts |
+| **Added here** | Tiling just the current app, and Stage Manager and tiling working together |
+
+This is an independent project, not connected to Apple, Microsoft, Hyprland or Omarchy.
+
+## Your windows, your way
+
+### Tiling when you want it, floating when you don't
+
+<img src="docs/images/tiled.webp" alt="Four windows tiled side by side with even gaps">
+
+**Super+Alt+T** arranges every window on the workspace, Hyprland style. **Super+Alt+C** tiles only the current app's windows
+and leaves the others alone. Press again and each window goes back to where it was. [More](docs/guide.md#tiling)
+
+### Stage Manager: one app in focus, the rest one click away
+
+<img src="docs/images/stage.webp" alt="One app in the centre, with the other apps waiting as icons on the left">
+
+**Super+A** clears the stage. The app you are using stays in the centre and the others wait in a slim strip, on whichever edge
+of the screen you like. [More](docs/guide.md#stage-manager)
+
+### Every window at a glance
+
+<img src="docs/images/overview.webp" alt="All open windows spread out next to each other">
+
+Push the pointer into a corner: all windows, only the current app's, the bare desktop, or all workspaces.
+[More](docs/guide.md#hot-corners)
+
+<table>
+<tr>
+<td width="50%" valign="top">
+
+<img src="docs/images/snap.webp" alt="Eight window layouts to choose from">
+
+**[Snap layouts](docs/guide.md#snap-layouts)** · Super+Z<br>
+Halves, thirds, quarters and mixes of them, then pick what fills the other places.
+
+</td>
+<td width="50%" valign="top">
+
+<img src="docs/images/snapbar.webp" alt="A window dragged to layouts at the top edge">
+
+**[Drag to snap](docs/guide.md#snap-layouts)** · drag to the top edge<br>
+The layouts drop down as you get there. Or hold Shift and drop on a side or corner.
+
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+
+<img src="docs/images/grid.webp" alt="Four workspaces in a grid">
+
+**[Workspaces](docs/guide.md#scratchpad-workspace-keys-and-shortcut-list)** · Super+1 to 4, Super+G<br>
+Jump to one, or take the window along with Shift.
+
+</td>
+<td width="50%" valign="top">
+
+<img src="docs/images/scratchpad.webp" alt="A terminal floating above the other windows">
+
+**[Scratchpad](docs/guide.md#scratchpad-workspace-keys-and-shortcut-list)** · Super+S<br>
+A terminal that drops in over anything and vanishes again.
+
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+
+<img src="docs/images/workspaces.webp" alt="A list with one saved workspace">
+
+**[Saved workspaces](docs/guide.md#saved-workspaces)** · Super+O<br>
+Save a set of apps with their places, and bring it back later.
+
+</td>
+<td width="50%" valign="top">
+
+<img src="docs/images/rules.webp" alt="Choices for how an app opens">
+
+**[App rules](docs/guide.md#app-rules)** · Super+Shift+R<br>
+Decide where an app opens, how big, and whether it is tiled.
+
+</td>
+</tr>
+</table>
+
+## Find anything, do anything
+
+<table>
+<tr>
+<td width="50%" valign="top">
+
+<img src="docs/images/search.webp" alt="Search results for apps">
+
+**[Search](docs/guide.md#search)** · Super+Space<br>
+Apps, open windows and settings in one box. Recent ones come first.
+
+</td>
+<td width="50%" valign="top">
+
+<img src="docs/images/answer.webp" alt="18% of 2450 answered as 441 in the search box">
+
+**[Instant answers](docs/guide.md#search)** · Super+Space<br>
+`18% of 2450`, `5 miles in km`, `255 in hex`. Enter copies the answer.
+
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+
+<img src="docs/images/files.webp" alt="Search results for files">
+
+**[File search](docs/guide.md#search)** · Super+Shift+Space<br>
+Finds files in your home folder as you type; Ctrl+Space previews one.
+
+</td>
+<td width="50%" valign="top">
+
+<img src="docs/images/look.webp" alt="A picture shown in a preview window">
+
+**[Quick Look](docs/guide.md#quick-look)** · Space in the file manager<br>
+Pictures, PDFs, code, video, sound and archives, without opening an app.
+
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+
+<img src="docs/images/clipboard.webp" alt="A list of copied texts and a picture">
+
+**[Clipboard history](docs/guide.md#clipboard-history)** · Super+V<br>
+The last 100 texts and 15 pictures. Gone when you log out.
+
+</td>
+<td width="50%" valign="top">
+
+<img src="docs/images/snippets.webp" alt="A list of saved pieces of text">
+
+**[Snippets](docs/guide.md#snippets-and-emoji)** · Super+Shift+V<br>
+Text you use often, with today's date filled in.
+
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+
+<img src="docs/images/emoji.webp" alt="Emoji found by the word smile">
+
+**[Emoji and symbols](docs/guide.md#snippets-and-emoji)** · Super+.<br>
+Type `smile`, `arrow` or `rupee` and press Enter.
+
+</td>
+<td width="50%" valign="top">
+
+<img src="docs/images/capture.webp" alt="A menu of ways to capture the screen">
+
+**[Capture](docs/guide.md#screenshots-text-and-recording)** · Super+Print<br>
+Screenshots to draw on, text out of a picture, colours, recordings and a delay.
+
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+
+<img src="docs/images/quick.webp" alt="A panel with volume, switches and power buttons">
+
+**[Quick settings](docs/guide.md#quick-settings-and-focus-mode)** · Super+Esc<br>
+Sound, Wi-Fi, Bluetooth, night light and power in one panel.
+
+</td>
+<td width="50%" valign="top">
+
+<img src="docs/images/focus.webp" alt="All windows dimmed except one">
+
+**[Focus mode](docs/guide.md#quick-settings-and-focus-mode)** · Super+Shift+F<br>
+Dims all but the current window and holds back notifications.
+
+</td>
+</tr>
+</table>
+
+Super+Alt+1 to 9 also start or go to the [apps in the dock](docs/guide.md#go-to-an-app).
+
+## Dressed for the occasion
+
+<table>
+<tr>
+<td width="50%" valign="top">
+
+<img src="docs/images/desktop.webp" alt="The desktop with a light Mac look and a dock">
+
+**[Light](docs/guide.md#dock-and-mac-look)** · optional<br>
+The WhiteSur look and a dock, each with its own switch.
+
+</td>
+<td width="50%" valign="top">
+
+<img src="docs/images/dark.webp" alt="The desktop with a dark Mac look and a dock">
+
+**[Dark](docs/guide.md#dock-and-mac-look)** · optional<br>
+Changes by itself in the evening, if you like.
+
+</td>
+</tr>
+</table>
+
+Put the dock on any edge and let it hide. Prefer your own theme? Leave both off; everything else works the same.
+
+## All in one place
+
+<table>
+<tr>
+<td width="50%" valign="top">
+
+<img src="docs/images/settings.webp" alt="A searchable list of settings">
+
+**[Settings](docs/guide.md#settings)** · Super+Space, then the gear<br>
+Dock, look, corners, tiling and effects, all from the search box.
+
+</td>
+<td width="50%" valign="top">
+
+<img src="docs/images/keys.webp" alt="A searchable list of shortcuts">
+
+**[All shortcuts](docs/guide.md#scratchpad-workspace-keys-and-shortcut-list)** · Super+K<br>
+Forgot a key? Look it up here.
+
+</td>
+</tr>
+</table>
+
+The pictures show a demo desktop with made-up files.
 
 ## Setup
 
@@ -30,9 +266,11 @@ On Xubuntu 26.04 (64-bit Intel or AMD), download the `.deb` from the
 [latest release](https://github.com/nerunja/linux-macos-ux/releases/latest). Then, in a terminal on the desktop:
 
 ```bash
-sudo apt install ~/Downloads/linux-macos-ux_*_amd64.deb
+sudo apt install --no-install-recommends ~/Downloads/linux-macos-ux_*_amd64.deb
 linux-macos-ux setup       # as yourself, without sudo
 ```
+
+`--no-install-recommends` leaves out several hundred optional KDE and GNOME packages that nothing here needs.
 
 Setup asks whether you want the dock and the Mac look, saves your current settings, then tries KWin. Press Enter to keep it; after
 60 seconds without an answer it goes back to xfwm4 and stops. The rest needs no answers, except that it may ask you to close the
@@ -68,212 +306,18 @@ the clone; with the package, use `linux-macos-ux dock`, and `/usr/lib/linux-maco
 Setup makes Xfce start `bin/start-wm` at login. That uses the window manager chosen with `wm-switch`, and falls back to
 xfwm4 if KWin or the whole folder is missing, or if KWin crashes. The separate steps are in `scripts/` and in each part's `install.sh`.
 
-The dock and Mac look can also be [added later](#dock-and-mac-look). After changing the code, run the
+The dock and Mac look can also be [added later](docs/guide.md#dock-and-mac-look). After changing the code, run the
 matching `install.sh` again to load it. To remove everything, see [Undo](#undo).
 
 A tap on Super still opens the Whisker menu, but KDE's shortcut service handles it (`scripts/super-menu.sh`).
 Xfce's own binding for Super swallows KWin's Super shortcuts. Switching to xfwm4 restores it.
 
-## Hot corners
+## Good to know
 
-Top-left: all windows. Top-right: current app's windows. Bottom-left: show desktop. Bottom-right: workspaces.
-Change them in [Settings](#settings) > Hot corners. Running `scripts/configure-kwin.sh` or the trial again puts these
-defaults back.
-
-The same views have keys: Ctrl+F9 for this workspace's windows, Ctrl+F7 for the current app's, Super+D for the desktop
-and Super+G for the workspaces.
-
-## Settings
-
-Press Super+Space and click the gear, or press Alt+S. The dock comes first: on or off, position, when it hides, and its
-own options. Then come the Mac look, quick settings, Tiling and Stage Manager, Hot corners, Workspaces, Window effects,
-Window rules, drag zones, folders left out of file search, and the shortcut list. On the Tiling and Stage Manager page, use the settings button
-next to Dwindle Tiling or Stage Manager. Changes apply as soon as you press Apply.
-
-## Tiling
-
-| Keys | Action |
-|---|---|
-| Super+Alt+T | Tile all apps on this workspace; again to turn off |
-| Super+Alt+C | Tile only the current app's windows; again to turn off |
-| Super+Alt+Shift+C | The same, handling the other apps the other way (move or leave) |
-| Super+Alt+O | Off |
-| Super+Alt+F | Float or re-tile this window (dragging a window out also floats it) |
-| Super+Alt+arrows | Move focus (built into KWin) |
-| Super+Alt+Shift+arrows | Swap windows |
-| Super+Alt+= / - | Change the first window's share |
-
-[Settings](#settings) cover the mode at login (off, all apps, or per workspace), what happens to the other apps when
-only one is tiled (leave them, or move them to an unused workspace), gap, split and apps never to tile.
-
-Limits: original window positions are kept in memory, so they are lost if KWin restarts while tiling is on. Apps
-with a large minimum size can overlap their neighbours.
-
-## Stage Manager
-
-Super+A turns it on or off for the current workspace. One app's windows stay in the centre and the other apps wait in
-a strip at an edge of the screen; click one to bring it in. Switching by Alt+Tab, the dock or the panel works too.
-
-[Settings](#settings) cover the mode at login, the edge (left, right, top or bottom), where the icons sit along it
-(start, centre or end), window titles, icon size, strip size, auto-hide and apps to leave alone.
-
-- The strip shows each app's icon and number of windows, not a live preview. It is as wide as the icons need: 72 pixels
-  at first, or 110 with titles on. Auto-hide leaves the whole screen to your windows.
-- A panel or dock that keeps space for itself is left clear. A dock set to hide does not keep any, so put the strip on
-  another edge.
-- When the centred app's last window closes, the app used before it comes in.
-- All-windows views, such as the top-left corner, still show the waiting apps.
-- Waiting apps are minimised, so they stay in the panel's window list. Turning it off brings them back and returns
-  windows it moved to their old place.
-- With tiling on, the centred app's windows are tiled beside the strip.
-- It works on one screen. If KWin crashes while it is on, waiting windows stay minimised; open them from the panel.
-
-## Scratchpad, workspace keys and shortcut list
-
-| Keys | Action |
-|---|---|
-| Super+S | Show or hide the scratchpad; the first press opens a terminal in it |
-| Super+Shift+S | Put the current window in the scratchpad, or take it out |
-| Super+1 to 4 | Go to a workspace |
-| Super+Shift+1 to 4 | Go there and take the current window |
-| Super+K | Searchable list of all shortcuts (`bin/shortcuts --print` for the terminal) |
-
-The scratchpad holds one window. Super+Shift+number assumes a US keyboard layout. If KWin restarts, a scratchpad
-terminal is picked up again; any other window stays on all workspaces and above others until changed by hand
-(Alt+F8, Alt+F12).
-
-## Search
-
-| Keys | Action |
-|---|---|
-| Super+Space | Search apps and open windows; recently opened apps come first |
-| Super+Shift+Space | Search files; recently opened files come first |
-| Tab | Switch between the two |
-| Alt+S, or the gear | [Settings](#settings), with the dock first |
-| Alt+Enter | In files: show the file in its folder |
-| Ctrl+Space | In files: Quick Look |
-
-A sum or a conversion typed in the app search is answered in the list, and Enter copies the answer: `18% of 2450`,
-`200 + 10%`, `sqrt(2)`, `5 miles in km`, `72 f to c`, `255 in hex`, `5 lakh * 3`. There are no currencies, as rates would
-need the internet. After an update of rofi the answers stop until `answers/install.sh` is run again.
-
-Files never appear among the apps. File search reads your home folder each time, so new files show at once. It skips
-hidden files and whatever is listed in `~/.config/linux-macos-ux/search-exclude`. To forget recent items, delete
-`~/.cache/rofi3.druncache` (apps) or `~/.cache/linux-macos-ux/recent-files`.
-
-## Clipboard history
-
-Super+V lists the last 100 texts and 15 pictures you copied. Enter pastes, Alt+Enter only copies, Alt+Delete removes
-one. The last rows pause recording and clear the list.
-
-The history is kept in memory and is gone after you log out. Copies that a password manager marks as secret are left
-out; KeePassXC marks them, but browser extensions usually cannot, so pause recording or remove those yourself.
-
-## Snippets and emoji
-
-Super+Shift+V lists saved pieces of text; Enter pastes one. To add one, copy the text and choose "Save the copied text as a
-snippet". Each is a text file in `~/.config/linux-macos-ux/snippets`, where `{date}` and `{time}` stand for today's date and
-the time. They are not encrypted, so do not keep passwords there.
-
-Super+. finds an emoji or symbol by name, such as `rupee`, `arrow` or `smile`, and inserts it. Recent ones come first. Both
-paste through the clipboard, so the text replaces what you copied last; Super+V still has that.
-
-## App rules
-
-Super+Shift+R sets how the app in front opens from now on: on which workspace, always at its present size and place, and
-tiled or never tiled. A fixed place also means never tiled. When an app opens on another workspace, you are taken there.
-"All apps with rules" removes them. The rules are KWin's own, so the settings show them too, under Window rules.
-
-## Snap layouts
-
-Super+Z shows eight layouts: halves, thirds, quarters and mixes of them. Click a place for the current window, or press
-the layout's number and then the place's. Each place left over then offers your other windows; Enter or a click picks one,
-Esc leaves the rest empty. Dragging the edge between snapped windows resizes the ones on both sides when you let go.
-
-Add your own layouts in `~/.config/linux-macos-ux/snap-layouts`, one per line. Each place is x, y, width and height in
-percent of the screen:
-
-```
-Reading: 0 0 70 100, 70 0 30 100
-```
-
-Drag a window to the middle of the top edge and the eight layouts appear there: drop it on a place. Letting go at the very
-edge maximizes it, as before. `snapbar/` does this; to turn it off, untick "Snap layouts at the top edge" on the settings
-page with Dwindle Tiling.
-
-You can also drag a window with Shift held and drop it on a side of the screen. Near the top corner it takes the top
-quarter, near the bottom corner the bottom quarter, and in between the whole side; the place lights up before you let go.
-Dragging a snapped window away gives it back its old size.
-
-Super+Shift+Z edits those zones. Zones that do not overlap also appear in Super+Z as "Your zones". To go back to halves
-and quarters, press Super+Space and choose "Zones: halves and quarters". Do that too after connecting another screen.
-
-With tiling on, a snapped window leaves the tiling; Super+Alt+F puts it back. The gap is the one set for tiling. While
-Stage Manager is on, minimized windows are not offered. Super+Z needs the tiling script installed, but tiling can be off.
-
-## Saved workspaces
-
-Super+O saves the apps on this workspace with their places, and opens them again later: here if this workspace is empty,
-otherwise on the first empty one. From a terminal: `bin/workspace save|open|edit|delete NAME`.
-
-Terminals reopen in their folder and VS Code reopens its folder. Other apps open without their documents or tabs unless
-you add a command: Alt+Enter in the list opens the file, where `"command": ["google-chrome", "--new-window",
-"https://…"]` replaces `null`.
-
-## Go to an app
-
-Super+Alt+1 to 9 are the dock's apps in order. The key starts the app, brings it forward, or goes round its windows. To
-choose the apps yourself, list their names, one per line, in `~/.config/linux-macos-ux/jump-apps`; `bin/jump --list`
-shows the result.
-
-## Quick settings and focus mode
-
-Super+Esc opens volume, sound output, brightness of the laptop's own screen, Wi-Fi, Bluetooth, do not disturb, night
-light and its warmth, the switches for this project's features, and lock, sleep, log out, restart and shut down. The
-last three ask for a second click.
-
-Super+Shift+F turns focus mode on or off: it dims every window but the current one and holds back notifications. Change
-how dark under [Settings](#settings) > Window effects > Dim Inactive.
-
-## Screenshots, text and recording
-
-Super+Print offers:
-
-- an area or the whole screen, to draw on (arrow, box, pen, text, blur), copy or save
-- the text in an area, copied to the clipboard; it reads English
-- the colour of a point, copied as for example `#0a84ff`; a lens helps to hit it
-- a recording of an area or the screen, without sound; Super+Print again stops it
-- an area or the whole screen after a delay, so you can first open a menu that should be in the picture
-
-"Change the delay" sets the seconds, 1 to 600; it starts at 5 and is remembered. Alt+D starts any other row with that delay.
-A number counts down in the corner and is not in the picture. Super+Print cancels it, unless a menu is open. After a delay,
-open menus are closed once the picture is taken. For a recording you choose the area first. From a terminal or a key of your
-own, use for example `bin/capture area --delay 10`.
-
-Pictures go to the Pictures folder and recordings to Videos. Print, Alt+Print and Shift+Print still open Xfce's own
-tool.
-
-## Quick Look
-
-Space in Thunar shows the selected file: pictures, text, code, PDF (the first 10 pages), video, sound, the contents of
-archives and folders. Left and Right go to the next file, Enter opens it, Space or Esc closes it.
-
-## Dock and Mac look
-
-```bash
-sudo apt install --no-install-recommends plank
-scripts/install-mac-theme.sh     # WhiteSur, fixed versions, into your home folder
-bin/dock on                      # or off, toggle, status
-bin/dock autohide smart          # hide when any window needs the space; or app (only the current app), on (always), off (never)
-bin/dock place left center       # bottom|top with left|center|right, left|right with top|center|bottom
-bin/mac-look on                  # or on dark, off, toggle, status
-bin/mac-look auto on 07:00 19:00 # light from the first time, dark from the second; or auto off
-```
-
-The gear in the search window has all of this too.
-
-The dock replaces the bottom Xfce panel; `off` brings the panel back. `mac-look on` records the current theme, icons
-and window buttons, and `off` restores them. Snap apps and apps that draw their own style may not follow the theme.
+- Made for X11 and one screen; Wayland and several screens are not tested
+- Clipboard history is not kept after you log out
+- Conversions leave out currencies, text recognition reads English, and recordings have no sound
+- There are no touchpad gestures yet
 
 ## Undo
 
@@ -297,6 +341,7 @@ The settings saved by `scripts/backup.sh` are in `~/.local/share/linux-macos-ux/
 | `config/` | Search window styles and the default list of folders to skip |
 | `tiling/`, `desk/`, `stage/`, `snapbar/` | KWin scripts: tiling and snapping; scratchpad and workspace keys; Stage Manager; layouts at the top edge |
 | `answers/` | rofi add-on for sums and conversions |
+| `docs/` | The [guide](docs/guide.md) and the pictures |
 | `packaging/` | `build-deb.sh VERSION` builds the `.deb` from the last commit into `dist/`; run it on Ubuntu 26.04 |
 
 ## Tests

@@ -16,8 +16,8 @@ mkdir -p "$root/DEBIAN" "$lib" "$doc" "$root/usr/bin" "$out"
 
 git -C "$repo" archive "${LMUX_TREE:-HEAD}" | tar xf - -C "$lib"
 install -m755 "$lib/packaging/$name" "$root/usr/bin/$name"
-mv "$lib/README.md" "$doc/"
-rm -rf "$lib/packaging" "$lib/.gitignore" "$lib"/*/tests
+mv "$lib/README.md" "$lib/docs/guide.md" "$doc/"
+rm -rf "$lib/docs" "$lib/packaging" "$lib/.gitignore" "$lib"/*/tests
 
 XDG_DATA_HOME="$tmp/data" "$lib/answers/install.sh" >/dev/null
 mkdir "$lib/answers/built"
