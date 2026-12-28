@@ -2,6 +2,8 @@
 
 How each feature works, its keys and its limits. For an overview and setup, see the [README](../README.md).
 
+This describes Xfce. On KDE Plasma with Wayland [a few things differ](../README.md#wayland).
+
 Paths such as `bin/dock` are in a clone of the repository; with the package, use `linux-macos-ux dock`.
 
 ## Hot corners

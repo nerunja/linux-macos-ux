@@ -230,23 +230,25 @@ class Colour(Select):
         if not self.a:
             return
         x, y = map(int, self.a)
-        size = self.ZOOM * self.ACROSS
-        left = x + 24 if x + 24 + size < self.picture.get_width() else x - 24 - size
-        top = y + 24 if y + 58 + size < self.picture.get_height() else y - 58 - size
-        cr.rectangle(left - 2, top - 2, size + 4, size + 34)
+        k = max(1, round(self.ratio()))
+        zoom = self.ZOOM * k
+        size = zoom * self.ACROSS
+        left = x + 24 * k if x + 24 * k + size < self.picture.get_width() else x - 24 * k - size
+        top = y + 24 * k if y + 58 * k + size < self.picture.get_height() else y - 58 * k - size
+        cr.rectangle(left - 2, top - 2, size + 4, size + 2 + 32 * k)
         cr.set_source_rgb(.15, .15, .17)
         cr.fill()
         half = self.ACROSS // 2
         cr.save()
         cr.rectangle(left, top, size, size)
         cr.clip()
-        cr.translate(left - (x - half) * self.ZOOM, top - (y - half) * self.ZOOM)
-        cr.scale(self.ZOOM, self.ZOOM)
+        cr.translate(left - (x - half) * zoom, top - (y - half) * zoom)
+        cr.scale(zoom, zoom)
         Gdk.cairo_set_source_pixbuf(cr, self.picture, 0, 0)
         cr.get_source().set_filter(3)  # nearest: squares, not a blur
         cr.paint()
         cr.restore()
-        cr.rectangle(left + half * self.ZOOM, top + half * self.ZOOM, self.ZOOM, self.ZOOM)
+        cr.rectangle(left + half * zoom, top + half * zoom, zoom, zoom)
         cr.set_source_rgb(0, 0, 0)
         cr.set_line_width(4)
         cr.stroke_preserve()
@@ -254,8 +256,8 @@ class Colour(Select):
         cr.set_line_width(2)
         cr.stroke()
         cr.select_font_face("Noto Sans", 0, 1)
-        cr.set_font_size(16)
-        cr.move_to(left + 8, top + size + 21)
+        cr.set_font_size(16 * k)
+        cr.move_to(left + 8 * k, top + size + 21 * k)
         cr.show_text(self.colour(x, y))
 
 
@@ -318,7 +320,7 @@ class Editor(Gtk.Window):
         self.tool, self.colour = "Arrow", COLOURS["Red"]
         w, h = picture.get_width(), picture.get_height()
         area = self.get_display().get_monitor(0).get_workarea()
-        self.scale = min(1, (area.width * .85) / w, (area.height * .8) / h)
+        self.scale = min(1 / self.get_scale_factor() if lmux.WAYLAND else 1, (area.width * .85) / w, (area.height * .8) / h)
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, margin=12)
         self.add(box)
         bar = Gtk.Box(spacing=6)
@@ -414,7 +416,7 @@ class Editor(Gtk.Window):
     def paint(self, cr):
         Gdk.cairo_set_source_pixbuf(cr, self.picture, 0, 0)
         cr.paint()
-        thick = 4 if self.scale == 1 else 4 / self.scale
+        thick = 4 / self.scale
         for tool, colour, pts, text in self.marks + ([self.mark] if self.mark else []):
             (x1, y1), (x2, y2) = pts[0], pts[-1]
             cr.set_source_rgb(*colour)

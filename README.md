@@ -1,17 +1,18 @@
 # linux-macos-ux
 
-**The best ideas from macOS, Windows, Hyprland and Omarchy, together on your Xfce desktop.**
+**The best ideas from macOS, Windows, Hyprland and Omarchy, together on your Linux desktop.**
 
 Stage Manager and hot corners from the Mac. Snap layouts and clipboard history from Windows. Tiling and a scratchpad from
-Hyprland and Omarchy. Keep the light, familiar Xfce you already have, and give its windows superpowers.
+Hyprland and Omarchy. Keep the Xfce or KDE Plasma you already have, and give its windows superpowers.
 
 ![Tiling, Stage Manager, the window overview and search, one after the other](docs/images/demo.gif)
 
 **[Download the .deb](https://github.com/nerunja/linux-macos-ux/releases/latest)** · [Set it up](#setup) · [Read the guide](docs/guide.md)
 
 > [!IMPORTANT]
-> **Tested only on Xfce with X11**: Xubuntu 26.04, Xfce 4.20 and KWin 6.6, on one screen. **Wayland is not tested**, so how it
-> performs there is unknown, and some parts rely on X11. Other desktops, such as GNOME or Plasma, are not tested either.
+> Works on **Xfce with X11** (Xubuntu 26.04) and, new in 1.2, on **KDE Plasma with Wayland** (Plasma 6.6 on Ubuntu 26.04), on one screen.
+> Xfce is in daily use on a real computer. Plasma has so far been tested on virtual screens only, and
+> [a few things differ there](#wayland). Other desktops, such as GNOME, Hyprland or Xfce's own Wayland session, are not supported.
 
 ## Why you might like it
 
@@ -288,7 +289,7 @@ The pictures show a demo desktop with made-up files.
 
 ## Setup
 
-On Xubuntu 26.04 (64-bit Intel or AMD), download the `.deb` from the
+On Xubuntu 26.04, or Ubuntu 26.04 with KDE Plasma on Wayland (64-bit Intel or AMD), download the `.deb` from the
 [latest release](https://github.com/nerunja/linux-macos-ux/releases/latest). Then, in a terminal on the desktop:
 
 ```bash
@@ -298,7 +299,9 @@ linux-macos-ux setup       # as yourself, without sudo
 
 `--no-install-recommends` leaves out several hundred optional KDE and GNOME packages that nothing here needs.
 
-Setup asks whether you want the dock and the Mac look, saves your current settings, then tries KWin. Press Enter to keep it; after
+The package is the same for both, and setup sees which desktop you are on. If you use both, run setup once in each.
+
+Setup asks whether you want the dock and the Mac look and saves your current settings. On Xfce it then tries KWin. Press Enter to keep it; after
 60 seconds without an answer it goes back to xfwm4 and stops. The rest needs no answers, except that it may ask you to close the
 file manager's windows. Nothing needs a new login.
 
@@ -329,7 +332,7 @@ Keep that folder where it is: the keys and the login command point into it. Runn
 moves them over. Keep `linux-macos-ux` in the folder's name for that. Elsewhere in this README, `bin/dock` and the like are paths in
 the clone; with the package, use `linux-macos-ux dock`, and `/usr/lib/linux-macos-ux/` for the rest.
 
-Setup makes Xfce start `bin/start-wm` at login. That uses the window manager chosen with `wm-switch`, and falls back to
+On Plasma nothing changes at login, as KWin is already there. On Xfce, setup makes the session start `bin/start-wm` at login. That uses the window manager chosen with `wm-switch`, and falls back to
 xfwm4 if KWin or the whole folder is missing, or if KWin crashes. The separate steps are in `scripts/` and in each part's `install.sh`.
 
 The dock and Mac look can also be [added later](docs/guide.md#dock-and-mac-look). After changing the code, run the
@@ -340,19 +343,20 @@ Xfce's own binding for Super swallows KWin's Super shortcuts. Switching to xfwm4
 
 ## Good to know
 
-- Made for X11 and one screen; Wayland and several screens are not tested
+- Made for one screen; several are not tested
+- On Wayland it needs KDE Plasma, and [a few things differ](#wayland)
 - Clipboard history is not kept after you log out
 - Conversions leave out currencies, text recognition reads English, and recordings have no sound
 - There are no touchpad gestures yet
 
 ## Undo
 
-To go back for now, run `bin/wm-switch xfwm4`; `bin/wm-switch kwin` returns.
+To go back for now on Xfce, run `bin/wm-switch xfwm4`; `bin/wm-switch kwin` returns.
 
 To remove everything, run `linux-macos-ux undo`, or `scripts/undo.sh` in a clone. It says what it will do and asks first. It turns everything off, goes back to
 xfwm4, and takes away the keys, search entries, KWin scripts, app rules, clipboard recorder and Quick Look. If it asks you to
 close Thunar, do so and run it again. It keeps the packages, the WhiteSur files, KWin's own settings, and your snippets and
-layouts in `~/.config/linux-macos-ux`. If tiling is on, windows stay where it put them.
+layouts in `~/.config/linux-macos-ux`. On Plasma it also gives back the keys Plasma had before. If tiling is on, windows stay where it put them.
 
 The settings saved by `scripts/backup.sh` are in `~/.local/share/linux-macos-ux/backups/`.
 
@@ -377,6 +381,7 @@ node --test tiling/tests/logic.test.js stage/tests/logic.test.js
 python3 tiling/tests/test_answer.py  # sums and conversions
 python3 tiling/tests/live.py         # everything, in real KWin on private virtual displays; needs Xvfb and GTK 3
 python3 tiling/tests/live.py stage   # only the named scenarios
+python3 tiling/tests/live.py --wayland  # those that need no real mouse or keyboard, in kwin_wayland on a virtual screen
 python3 tiling/tests/extras.py       # clipboard, snap layouts, saved workspaces, app keys, panels, capture and Quick Look
 ```
 
@@ -386,5 +391,16 @@ bindings come from Ubuntu, and need nothing else.
 
 ## Wayland
 
-Not tested. The tiling and Stage Manager scripts use only KWin's scripting API, so they are meant to carry over to a
-Plasma Wayland session; the strip's window may need changes there. `bin/` is X11-only.
+On Wayland a desktop decides what programs may do, so each one needs its own support. Here that is KDE Plasma, whose window
+manager is the same KWin that this project uses on Xfce. The keys and features are the same, except for these:
+
+| Feature | On Plasma with Wayland |
+|---|---|
+| Emoji, snippets | They are copied, and you press Ctrl+V; Wayland lets no program press keys for you |
+| Clipboard history (Super+V) | Plasma's own; its settings decide whether copies are kept after you log out |
+| Super+1 to 4, Super+. | Setup takes these from Plasma's panel and emoji window, tells you so, and undo gives them back |
+| Screenshots and recording | Plasma asks for permission the first time; recordings are `.webm` |
+| Dock | Crystal Dock instead of Plank; Plasma's panel moves to the top while the dock is on. It is always in the middle of its edge |
+| Mac look | Also switches Plasma's colours between light and dark |
+| Quick Look | In Dolphin it is in the right-click menu; Space works in Thunar |
+| Scratchpad | Konsole if you have it, else Xfce's terminal |
