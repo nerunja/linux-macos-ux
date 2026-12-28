@@ -22,20 +22,42 @@ Hyprland and Omarchy. Keep the light, familiar Xfce you already have, and give i
 
 ## A mix, not a copy
 
-It began with macOS features, hence the name, and grew from there:
+It began with macOS features, hence the name, and grew from there.
 
-| Inspired by | What you get |
-|---|---|
-| **macOS** | Hot corners, Stage Manager, Spotlight-style search, Quick Look, the dock and the Mac look |
-| **Windows** | Snap layouts, snapping by dragging, clipboard history, the emoji picker, quick settings, and your own drag zones |
-| **Hyprland and Omarchy** | Automatic tiling, the scratchpad, workspace keys and a searchable list of all shortcuts |
-| **Added here** | Tiling just the current app, and Stage Manager and tiling working together |
+Already know one of these systems? Then you know part of this one:
+
+| Feature | Here | You may know it from | There |
+|---|---|---|---|
+| Tiling | Super+Alt+T | **Hyprland, Omarchy** | automatic there |
+| Scratchpad | Super+S | **Omarchy, Hyprland** | Super+S in Omarchy |
+| Workspace keys | Super+1 to 4 | **Omarchy, Hyprland** | Super+1 to 4 in Omarchy |
+| List of all keys | Super+K | **Omarchy** | Super+K |
+| App rules | Super+Shift+R | **Hyprland** | window rules in its config file |
+| Stage Manager | Super+A | **macOS** | a switch in Control Center |
+| Hot corners | push into a corner | **macOS** | the same |
+| Search | Super+Space | **macOS Spotlight** | Cmd+Space |
+| Quick Look | Space | **macOS** | Space |
+| Dock and Mac look | the gear in search | **macOS** |  |
+| Snap layouts | Super+Z, or drag to the top edge | **Windows 11** | Win+Z, or the same drag |
+| Clipboard history | Super+V | **Windows** | Win+V |
+| Emoji and symbols | Super+. | **Windows** | Win+. |
+| Go to an app | Super+Alt+1 to 9 | **Windows** | Win+1 to 9 |
+| Your own drag zones | hold Shift and drag | **Windows PowerToys** | Shift and drag |
+| Text from the screen | Super+Print | **Windows PowerToys** | Win+Shift+T |
+| Colour picker | Super+Print | **Windows PowerToys** | Win+Shift+C |
+| Saved workspaces | Super+O | **Windows PowerToys** | `` Win+Ctrl+` `` |
+| Quick settings | Super+Esc | **macOS and Windows** | Control Center, or quick settings |
+| Focus mode | Super+Shift+F | **macOS and Windows** | Focus |
+
+New here: tiling just the current app (Super+Alt+C), and Stage Manager and tiling working together.
 
 This is an independent project, not connected to Apple, Microsoft, Hyprland or Omarchy.
 
 ## Your windows, your way
 
 ### Tiling when you want it, floating when you don't
+
+<sub>from Hyprland and Omarchy</sub>
 
 <img src="docs/images/tiled.webp" alt="Four windows tiled side by side with even gaps">
 
@@ -44,12 +66,16 @@ and leaves the others alone. Press again and each window goes back to where it w
 
 ### Stage Manager: one app in focus, the rest one click away
 
+<sub>from macOS</sub>
+
 <img src="docs/images/stage.webp" alt="One app in the centre, with the other apps waiting as icons on the left">
 
 **Super+A** clears the stage. The app you are using stays in the centre and the others wait in a slim strip, on whichever edge
 of the screen you like. [More](docs/guide.md#stage-manager)
 
 ### Every window at a glance
+
+<sub>from macOS</sub>
 
 <img src="docs/images/overview.webp" alt="All open windows spread out next to each other">
 
@@ -62,7 +88,7 @@ Push the pointer into a corner: all windows, only the current app's, the bare de
 
 <img src="docs/images/snap.webp" alt="Eight window layouts to choose from">
 
-**[Snap layouts](docs/guide.md#snap-layouts)** · Super+Z<br>
+**[Snap layouts](docs/guide.md#snap-layouts)** · Super+Z · <sub>from Windows 11</sub><br>
 Halves, thirds, quarters and mixes of them, then pick what fills the other places.
 
 </td>
@@ -70,7 +96,7 @@ Halves, thirds, quarters and mixes of them, then pick what fills the other place
 
 <img src="docs/images/snapbar.webp" alt="A window dragged to layouts at the top edge">
 
-**[Drag to snap](docs/guide.md#snap-layouts)** · drag to the top edge<br>
+**[Drag to snap](docs/guide.md#snap-layouts)** · drag to the top edge · <sub>from Windows 11 and PowerToys</sub><br>
 The layouts drop down as you get there. Or hold Shift and drop on a side or corner.
 
 </td>
@@ -80,7 +106,7 @@ The layouts drop down as you get there. Or hold Shift and drop on a side or corn
 
 <img src="docs/images/grid.webp" alt="Four workspaces in a grid">
 
-**[Workspaces](docs/guide.md#scratchpad-workspace-keys-and-shortcut-list)** · Super+1 to 4, Super+G<br>
+**[Workspaces](docs/guide.md#scratchpad-workspace-keys-and-shortcut-list)** · Super+1 to 4, Super+G · <sub>from Hyprland and Omarchy</sub><br>
 Jump to one, or take the window along with Shift.
 
 </td>
@@ -88,7 +114,7 @@ Jump to one, or take the window along with Shift.
 
 <img src="docs/images/scratchpad.webp" alt="A terminal floating above the other windows">
 
-**[Scratchpad](docs/guide.md#scratchpad-workspace-keys-and-shortcut-list)** · Super+S<br>
+**[Scratchpad](docs/guide.md#scratchpad-workspace-keys-and-shortcut-list)** · Super+S · <sub>from Omarchy</sub><br>
 A terminal that drops in over anything and vanishes again.
 
 </td>
@@ -98,7 +124,7 @@ A terminal that drops in over anything and vanishes again.
 
 <img src="docs/images/workspaces.webp" alt="A list with one saved workspace">
 
-**[Saved workspaces](docs/guide.md#saved-workspaces)** · Super+O<br>
+**[Saved workspaces](docs/guide.md#saved-workspaces)** · Super+O · <sub>from PowerToys</sub><br>
 Save a set of apps with their places, and bring it back later.
 
 </td>
@@ -106,7 +132,7 @@ Save a set of apps with their places, and bring it back later.
 
 <img src="docs/images/rules.webp" alt="Choices for how an app opens">
 
-**[App rules](docs/guide.md#app-rules)** · Super+Shift+R<br>
+**[App rules](docs/guide.md#app-rules)** · Super+Shift+R · <sub>from Hyprland</sub><br>
 Decide where an app opens, how big, and whether it is tiled.
 
 </td>
@@ -121,7 +147,7 @@ Decide where an app opens, how big, and whether it is tiled.
 
 <img src="docs/images/search.webp" alt="Search results for apps">
 
-**[Search](docs/guide.md#search)** · Super+Space<br>
+**[Search](docs/guide.md#search)** · Super+Space · <sub>from macOS Spotlight</sub><br>
 Apps, open windows and settings in one box. Recent ones come first.
 
 </td>
@@ -147,7 +173,7 @@ Finds files in your home folder as you type; Ctrl+Space previews one.
 
 <img src="docs/images/look.webp" alt="A picture shown in a preview window">
 
-**[Quick Look](docs/guide.md#quick-look)** · Space in the file manager<br>
+**[Quick Look](docs/guide.md#quick-look)** · Space in the file manager · <sub>from macOS</sub><br>
 Pictures, PDFs, code, video, sound and archives, without opening an app.
 
 </td>
@@ -157,7 +183,7 @@ Pictures, PDFs, code, video, sound and archives, without opening an app.
 
 <img src="docs/images/clipboard.webp" alt="A list of copied texts and a picture">
 
-**[Clipboard history](docs/guide.md#clipboard-history)** · Super+V<br>
+**[Clipboard history](docs/guide.md#clipboard-history)** · Super+V · <sub>from Windows</sub><br>
 The last 100 texts and 15 pictures. Gone when you log out.
 
 </td>
@@ -175,7 +201,7 @@ Text you use often, with today's date filled in.
 
 <img src="docs/images/emoji.webp" alt="Emoji found by the word smile">
 
-**[Emoji and symbols](docs/guide.md#snippets-and-emoji)** · Super+.<br>
+**[Emoji and symbols](docs/guide.md#snippets-and-emoji)** · Super+. · <sub>from Windows</sub><br>
 Type `smile`, `arrow` or `rupee` and press Enter.
 
 </td>
@@ -183,7 +209,7 @@ Type `smile`, `arrow` or `rupee` and press Enter.
 
 <img src="docs/images/capture.webp" alt="A menu of ways to capture the screen">
 
-**[Capture](docs/guide.md#screenshots-text-and-recording)** · Super+Print<br>
+**[Capture](docs/guide.md#screenshots-text-and-recording)** · Super+Print · <sub>from macOS and PowerToys</sub><br>
 Screenshots to draw on, text out of a picture, colours, recordings and a delay.
 
 </td>
@@ -193,7 +219,7 @@ Screenshots to draw on, text out of a picture, colours, recordings and a delay.
 
 <img src="docs/images/quick.webp" alt="A panel with volume, switches and power buttons">
 
-**[Quick settings](docs/guide.md#quick-settings-and-focus-mode)** · Super+Esc<br>
+**[Quick settings](docs/guide.md#quick-settings-and-focus-mode)** · Super+Esc · <sub>from macOS and Windows</sub><br>
 Sound, Wi-Fi, Bluetooth, night light and power in one panel.
 
 </td>
@@ -201,7 +227,7 @@ Sound, Wi-Fi, Bluetooth, night light and power in one panel.
 
 <img src="docs/images/focus.webp" alt="All windows dimmed except one">
 
-**[Focus mode](docs/guide.md#quick-settings-and-focus-mode)** · Super+Shift+F<br>
+**[Focus mode](docs/guide.md#quick-settings-and-focus-mode)** · Super+Shift+F · <sub>from macOS and Windows</sub><br>
 Dims all but the current window and holds back notifications.
 
 </td>
@@ -251,7 +277,7 @@ Dock, look, corners, tiling and effects, all from the search box.
 
 <img src="docs/images/keys.webp" alt="A searchable list of shortcuts">
 
-**[All shortcuts](docs/guide.md#scratchpad-workspace-keys-and-shortcut-list)** · Super+K<br>
+**[All shortcuts](docs/guide.md#scratchpad-workspace-keys-and-shortcut-list)** · Super+K · <sub>from Omarchy</sub><br>
 Forgot a key? Look it up here.
 
 </td>
