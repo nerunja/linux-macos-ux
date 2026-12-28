@@ -5,9 +5,9 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
 . "$here/scripts/key.sh"
 if plasma; then
-  # Konsole can be given a name that the script knows it by; Xfce's terminal cannot on Wayland, so there it goes by its title
+  # On Wayland neither terminal can be given a class, so the script knows it by its title
   terminal="xfce4-terminal --disable-server --title=Scratchpad"
-  ! command -v konsole >/dev/null || terminal="konsole --separate --desktopfile lmux-scratchpad"
+  ! command -v konsole >/dev/null || terminal="konsole --separate -p LocalTabTitleFormat=Scratchpad -p RemoteTabTitleFormat=Scratchpad"
   "$here/lib/plasma.py" entry lmux-scratchpad.desktop "Scratchpad terminal" "${1:-$terminal}"
   exit 0
 fi
