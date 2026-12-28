@@ -20,7 +20,7 @@ CONFIG = os.environ.get("XDG_CONFIG_HOME") or HOME + "/.config"
 ENTRIES = (os.environ.get("XDG_DATA_HOME") or HOME + "/.local/share") + "/kglobalaccel"
 TAKEN = CONFIG + "/linux-macos-ux/plasma-keys"
 MODIFIERS = {"Super": 0x10000000, "Primary": 0x04000000, "Alt": 0x08000000, "Shift": 0x02000000}
-KEYS = {"space": 0x20, "period": 0x2e, "Escape": 0x01000000, "Print": 0x01000009}
+KEYS = {"space": 0x20, "period": 0x2e, "Escape": 0x01000000, "Print": 0x01000009, "F35": 0x01000052}
 bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
 
 
@@ -128,7 +128,7 @@ if __name__ == "__main__":
     if what not in ("key", "kwin", "entry", "undo"):
         sys.exit(__doc__)
     if what == "entry":  # name, title, command: something other parts here start by name
-        a = entry(*rest)
-        own(a, [])
+        a = entry(*rest, "Meta+F35")  # an entry without a key is forgotten at the next login; no keyboard has this one
+        own(a, [[code("<Super>F35"), 0, 0, 0]])
     else:
         {"key": key, "kwin": kwin, "undo": undo}[what](*rest)

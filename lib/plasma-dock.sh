@@ -85,6 +85,7 @@ case "${1:-}" in
   toggle) if is_on; then off; else on; fi ;;
   status) if is_on; then echo on; else echo off; fi ;;
   settings) notify-send -a linux-macos-ux -i user-desktop "Dock" "Right-click an empty part of the dock for its settings." ;;
+  restart) if is_on; then stop; start; fi ;;
   autohide|place) have; first ;;&
   autohide)
     case "${2:-}" in

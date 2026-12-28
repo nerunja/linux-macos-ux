@@ -16,7 +16,10 @@ deco=(library theme ButtonsOnLeft ButtonsOnRight)
 kw=(--file kwinrc --group org.kde.kdecoration2)
 
 is_on() { [ -e "$state" ]; }
-reload() { busctl --user call org.kde.KWin /KWin org.kde.KWin reconfigure >/dev/null 2>&1 || true; }
+reload() {
+  busctl --user call org.kde.KWin /KWin org.kde.KWin reconfigure >/dev/null 2>&1 || true
+  ! plasma || "$(dirname "$(realpath "$0")")/../lib/plasma-dock.sh" restart   # Crystal Dock only reads the icons when it starts
+}
 save() {
   local k tmp
   mkdir -p "$(dirname "$state")"
@@ -38,7 +41,7 @@ getx() {
 }
 setx() { # setting, value    an empty value goes back to the system's own
   case "$1" in
-    colours) plasma-apply-colorscheme "${2:-BreezeLight}" >/dev/null; [ -n "$2" ] || kwriteconfig6 "${colours_[@]}" --delete "" ;;
+    colours) plasma-apply-colorscheme "${2:-BreezeLight}" >/dev/null 2>&1; [ -n "$2" ] || kwriteconfig6 "${colours_[@]}" --delete "" ;;
     icons) "$(echo /usr/lib/*/libexec/plasma-changeicons)" "${2:-breeze}" >/dev/null 2>&1 ;;
     gtk)
       if [ -n "$2" ]; then mkdir -p "$cfg/gtk-3.0"; kwriteconfig6 "${gtk_[@]}" "$2"; else kwriteconfig6 "${gtk_[@]}" --delete ""; fi
