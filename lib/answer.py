@@ -1,8 +1,10 @@
-"""Answers a sum or a unit conversion: answer.py "18% of 2450". Prints the bare value, then the line to show; nothing if it is
+"""Answers a sum or a unit conversion: answer.py "18% of 2450". Also knows a timer, "10 min tea", if LMUX_TIMER is set. Prints the bare value, then the line to show; nothing if it is
 neither. bin/spotlight's rofi add-on (answers/) runs it on every key, so it imports little and never works for long."""
 import math
+import os
 import re
 import sys
+import time
 
 NUMBER = r"(?:0x[0-9a-f]+|0b[01]+|0o[0-7]+|(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)"
 TOKEN = re.compile(rf"\s*(?:({NUMBER})|(\*\*|//|[-+*/^()%!])|([a-z]+))")
@@ -202,8 +204,44 @@ def answer(text):
         return None
 
 
+SPAN = r"\d+(?:\.\d+)?\s*(?:h|hrs?|hours?|m|mins?|minutes?|s|secs?|seconds?)(?![a-z/])"
+
+
+def timer(text, now=None):
+    """(when: +seconds or @time, name, what to show) for "10 min tea" or "at 15:30 call", or None."""
+    q = re.sub(r"^(set )?(a )?timer( for)? |^remind me ", "", " ".join(text.split()), flags=re.I)
+    m = re.fullmatch(rf"(?:in )?((?:{SPAN}\s*)+)(.*)", q, re.I)
+    if m:
+        seconds = round(sum(float(n) * {"h": 3600, "m": 60, "s": 1}[u.lower()] for n, u in re.findall(r"([\d.]+)\s*([hms])", m[1], re.I)))
+        when, shown, name = f"+{seconds}", "in " + m[1].strip(), m[2]
+        if not 1 <= seconds <= 7 * 86400:
+            return None
+    else:
+        m = re.fullmatch(r"at (\d\d?)(?:[:.](\d\d))?\s*(am|pm)?(?: (.*))?", q, re.I)
+        if not m or not (m[2] or m[3]):
+            return None
+        hour, minute, half, name = int(m[1]), int(m[2] or 0), (m[3] or "").lower(), m[4] or ""
+        if minute > 59 or hour > 23 or half and not 1 <= hour <= 12:
+            return None
+        hour = hour % 12 + 12 * (half == "pm") if half else hour
+        now = time.time() if now is None else now
+        t = time.localtime(now)
+        at = time.mktime((t.tm_year, t.tm_mon, t.tm_mday, hour, minute, 0, 0, 0, -1))
+        if at <= now:
+            at = time.mktime((t.tm_year, t.tm_mon, t.tm_mday + 1, hour, minute, 0, 0, 0, -1))
+        when, shown = f"@{int(at)}", f"at {hour:02}:{minute:02}"
+    name = re.sub(r"^(for|to) ", "", name.strip(), flags=re.I) if text.lower().startswith("remind") else name.strip()
+    if len(name) > 80 or re.match(r"(in|to|as|of|per)\b|[-+*/^%=)(\d]", name, re.I):  # half a sum or a conversion
+        return None
+    return when, name, f"Timer: {name}, {shown}" if name else f"Timer {shown}"
+
+
 if __name__ == "__main__":
     asked = " ".join(sys.argv[1:])
     found = answer(asked)
     if found:
         print(f"{found[0]}\n{asked.strip().rstrip('= ')} = {found[1]}")
+    elif os.environ.get("LMUX_TIMER"):
+        found = timer(asked)
+        if found:  # answers.c starts bin/timer with these
+            print(f"timer:{found[0]}:{found[1]}\n{found[2]}")

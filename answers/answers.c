@@ -1,5 +1,5 @@
 // rofi add-on: one row in the search window with the answer to a sum or a conversion. lib/answer.py does the working out;
-// LMUX_ANSWER says where it is. Enter copies the answer. Build it with answers/install.sh.
+// LMUX_ANSWER says where it is. Enter copies the answer, or starts a timer with LMUX_TIMER. Build it with answers/install.sh.
 #include <gmodule.h>
 #include <string.h>
 #include <rofi/helper.h>
@@ -57,13 +57,19 @@ static int match(const Mode *sw, rofi_int_matcher **tokens, unsigned int index) 
 }
 
 static char *display(const Mode *sw, unsigned int line, int *state, GList **attributes, int get_entry) {
-    return get_entry ? g_strdup(value ? shown : "Type a sum or a conversion, such as 18% of 2450") : NULL;
+    return get_entry ? g_strdup(value ? shown : "Type a sum, a conversion or a timer, such as 18% of 2450 or 10 min tea") : NULL;
 }
 static char *completion(const Mode *sw, unsigned int line) { return g_strdup(value ? asked : ""); } // as typed, so it sorts first
 
 static ModeMode result(Mode *sw, int retv, char **input, unsigned int line) {
     if (retv & MENU_CANCEL) return MODE_EXIT;
     if (!(retv & MENU_OK) || !value) return RELOAD_DIALOG;
+    if (g_str_has_prefix(value, "timer:")) { // timer:WHEN:NAME
+        char **t = g_strsplit(value, ":", 3), *run[] = {(char *)g_getenv("LMUX_TIMER"), "--start", t[1], t[2], NULL};
+        if (run[0]) g_spawn_async(NULL, run, NULL, G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL, NULL, NULL, NULL, NULL);
+        g_strfreev(t);
+        return MODE_EXIT;
+    }
     char *argv[] = {"sh", "-c", "printf %s \"$1\" | xclip -selection clipboard", "sh", value, NULL};
     g_spawn_async(NULL, argv, NULL, G_SPAWN_SEARCH_PATH | G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL, NULL, NULL, NULL, NULL);
     return MODE_EXIT;

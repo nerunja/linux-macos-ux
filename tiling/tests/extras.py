@@ -108,23 +108,75 @@ def quick_settings(s):
     p = begin(s, "quick-settings", wait=2); begin(s, "quick-settings"); assert p.poll() is not None    # the key closes it
     p = begin(s, "quick-settings", wait=2); s.focus("a1"); time.sleep(.6); assert p.poll() is not None  # so does leaving it
     status = lambda: cmd(s, "quick-settings", "--status").split("\n")
-    assert status() == ["Tiling: off", "Scratchpad: empty"], status()
-    s.key("Tile All"); assert status()[0] == "Tiling: all apps", status()
-    s.key("Tile App"); assert status()[0] == "Tiling: only AppA", status(); s.key("Tile Off")
-    s.press("Super_L", "Shift_L", "s"); assert status()[1] == "Scratchpad: a1 (showing)", status()
-    s.press("Super_L", "s"); assert status()[1] == "Scratchpad: a1 (hidden)", status()
+    assert status() == ["Stage Manager: off", "Tiling: off", "Scratchpad: empty"], status()
+    s.key("Tile All"); assert status()[1] == "Tiling: all apps", status()
+    s.key("Tile App"); assert status()[1] == "Tiling: only AppA", status(); s.key("Tile Off")
+    s.press("Super_L", "Shift_L", "s"); assert status()[2] == "Scratchpad: a1 (showing)", status()
+    s.press("Super_L", "s"); assert status()[2] == "Scratchpad: a1 (hidden)", status()
     s.press("Super_L", "s"); s.press("Super_L", "Shift_L", "s"); s.open("AppB", "b1"); s.focus("a1")
     p = begin(s, "quick-settings", wait=2.5); shot(s, "quick-settings-status")
     g = s.state()["Quick settings"]["g"]
     for x, want in (.59, "all apps"), (.59, "all apps"), (.84, "only AppA"), (.335, "off"):   # the second click keeps it
         mouse(s, "--click", int(g[0] + g[2] * x), int(g[1] + g[3] * .567)); shot(s, "quick-settings-tiling")
-        assert status()[0] == "Tiling: " + want and p.poll() is None, (want, status(), g)
+        assert status()[1] == "Tiling: " + want and p.poll() is None, (want, status(), g)
     s.press("Escape"); s.focus("a1"); s.press("Super_L", "Shift_L", "s")
     p = begin(s, "quick-settings", wait=2.5); g = s.state()["Quick settings"]["g"]
     press = lambda: mouse(s, "--click", int(g[0] + g[2] * .59), int(g[1] + g[3] * .668))
-    press(); shot(s, "quick-settings-pad"); assert status()[1] == "Scratchpad: a1 (hidden)" and p.poll() is None, (status(), g)
-    press(); s.until(lambda: p.poll() is not None, "panel to close"); assert status()[1] == "Scratchpad: a1 (showing)", status()
+    press(); shot(s, "quick-settings-pad"); assert status()[2] == "Scratchpad: a1 (hidden)" and p.poll() is None, (status(), g)
+    press(); s.until(lambda: p.poll() is not None, "panel to close"); assert status()[2] == "Scratchpad: a1 (showing)", status()
+    cmd(s, "quick-settings", "--flip", "Night light"); assert subprocess.run(["kreadconfig6", "--file", "kwinrc", "--group", "NightColor", "--key", "Active"], env=s.env, capture_output=True, text=True).stdout == "true\n"
+    cmd(s, "quick-settings", "--power", "Lock"); cmd(s, "quick-settings", "--power", "Log out"); assert "xflock4" in calls(s) and calls(s).endswith("xfce4-session-logout \n"), calls(s)
     assert not errors(s), errors(s)
+
+def modes(s):
+    """Icons in the panel, and messages: large, small or none."""
+    told = live.listen(s, "tray"); icons = lambda: ([m[1] for m in told() if m[0] == "icons"] or [{}])[-1]; notes = lambda: [m[1:] for m in told() if m[0] == "note"]
+    shows = lambda: "IsViewable" in subprocess.run(["xwininfo", "-name", "lmux-message"], env=s.env, capture_output=True, text=True).stdout
+    s.key("Tile All"); p = begin(s, "modes"); s.until(lambda: icons() == {"lmux-tiling": "Tiling: all apps"}, "an icon for what was on before"); assert not shows()
+    assert subprocess.run([BIN + "modes"], env=s.env, timeout=10).returncode == 0     # a second one leaves at once
+    s.open("AppA", "a1"); s.open("AppB", "b1"); s.focus("a1")
+    s.key("Stage Manager"); assert shows() and active(s) == "a1"; time.sleep(.3); shot(s, "message")
+    at = {k.strip(): int(v) for k, _, v in (l.partition(":") for l in subprocess.run(["xwininfo", "-name", "lmux-message"], env=s.env, capture_output=True, text=True).stdout.split("\n")) if v.strip().isdigit()}
+    assert abs(at["Absolute upper-left X"] * 2 + at["Width"] - 1600) < 3 and abs(at["Absolute upper-left Y"] * 2 + at["Height"] - 1000) < 3, at
+    s.until(lambda: len(icons()) == 2, "stage icon"); s.until(lambda: not shows(), "message to go")
+    s.press("Super_L", "Shift_L", "s"); assert shows(); shot(s, "message-long"); s.until(lambda: "lmux-scratchpad" in icons(), "scratchpad icon"); assert icons()["lmux-scratchpad"] == "Scratchpad: a1 (showing)"
+    s.until(lambda: not shows(), "message to go"); s.press("Super_L", "s"); assert not shows(); s.until(lambda: icons()["lmux-scratchpad"].endswith("(hidden)"), "new title")
+    s.js("workspace.currentDesktop=workspace.desktops[1]"); s.until(lambda: list(icons()) == ["lmux-scratchpad"], "icons of the other workspace"); assert not shows(); s.js("workspace.currentDesktop=workspace.desktops[0]")
+    s.until(lambda: len(icons()) == 3, "icons at home"); assert notes() == []
+    assert cmd(s, "modes", "--messages") == "big"; cmd(s, "modes", "--messages", "small"); s.key("Tile Off"); s.until(lambda: notes() == [["Tiling: off", "Super+Alt+T tiles all apps"]], "small message"); assert not shows()
+    cmd(s, "modes", "--say", "--a <b>", "x & <y>"); s.until(lambda: notes()[-1] == ["--a <b>", "x &amp; &lt;y&gt;"], "text with signs in it")
+    cmd(s, "modes", "--messages", "off"); s.key("Tile All"); s.until(lambda: "lmux-tiling" in icons(), "icon"); assert not shows() and len(notes()) == 2
+    # a click on an icon opens quick settings
+    s.bus([m for m in told() if m[0] == "icons" and len(m) == 3][-1][2], "/StatusNotifierItem", "org.kde.StatusNotifierItem", "Activate", "ii", "1", "1")
+    s.until(lambda: "Quick settings" in s.state(), "quick settings")
+    assert not errors(s), errors(s); assert p.poll() is None
+
+def timers(s):
+    """Typed in the search, started, listed, stopped and over. systemd is replaced: the real one belongs to the desktop."""
+    d = s.dir + "/standins/"; u = s.dir + "/units"; os.mkdir(u)
+    open(d + "systemd-run", "w").write(f"""#!/usr/bin/python3
+import subprocess, sys, time, os
+a = sys.argv[1:]; get = lambda k: next(x.split("=", 1)[1] for x in a if x.startswith(k + "=")); f = "{u}/" + get("--unit")
+open(f, "w").write(get("--description"))
+if os.fork() == 0:
+    time.sleep(max(0, int(get("--on-calendar")[1:]) - time.time()))
+    if os.path.exists(f): os.unlink(f); subprocess.run(a[a.index("--expand-environment=no") + 1:])
+""")
+    open(d + "systemctl", "w").write(f"""#!/usr/bin/python3
+import json, os, sys
+if "list-units" in sys.argv: print(json.dumps([{{"unit": n + ".timer", "description": open("{u}/" + n).read()}} for n in os.listdir("{u}")]))
+if "stop" in sys.argv: os.unlink("{u}/" + sys.argv[-1].removesuffix(".timer"))
+""")
+    for n in "systemd-run", "systemctl": os.chmod(d + n, 0o755)
+    e = {**s.env, "ROFI_HEADERS": os.environ.get("ROFI_HEADERS", "/usr/include")}; subprocess.run([ROOT + "/answers/install.sh"], env=e, check=True, stdout=subprocess.DEVNULL)
+    begin(s, "modes"); shows = lambda: "IsViewable" in subprocess.run(["xwininfo", "-name", "lmux-message"], env=s.env, capture_output=True, text=True).stdout
+    p = begin(s, "spotlight", wait=2)
+    for c in "10 min tea": subprocess.run(["/usr/bin/python3", HERE + "/press.py", {" ": "space"}.get(c, c)], env=s.env, check=True)
+    time.sleep(.6); shot(s, "timer"); s.press("Return"); s.until(lambda: os.listdir(u), "the timer"); s.until(shows, "message"); shot(s, "timer-set")
+    assert open(f"{u}/{os.listdir(u)[0]}").read() == "tea" and abs(int(os.listdir(u)[0].split("-")[2]) - time.time() - 600) < 5, os.listdir(u)
+    begin(s, "timer"); shot(s, "timer-list"); s.press("Return"); s.until(lambda: not os.listdir(u), "the timer to stop"); time.sleep(.5); assert "No timers" in calls(s), calls(s)
+    s.until(lambda: not shows(), "message to go"); cmd(s, "timer", "--start", "+6", "$HOME & 'x'"); s.until(lambda: not shows(), "message to go")
+    s.until(lambda: "-u critical $HOME & 'x' Time is up" in calls(s), "the end of the timer", 12); assert shows(); shot(s, "timer-over"); assert not errors(s), errors(s)
 
 def focus(s):
     loaded = lambda: "true" in s.bus("org.kde.KWin", "/Effects", "org.kde.kwin.Effects", "isEffectLoaded", "s", "diminactive")
@@ -260,6 +312,7 @@ def undo(s):
     cmd(s, "mac-look", "on"); cmd(s, "mac-look", "auto", "on"); cmd(s, "dock", "on"); cmd(s, "focus-mode", "on"); assert q("-c", "xfce4-panel", "-p", "/panels").split()[-1] == "1"
     s.open("AppA", "a1"); begin(s, "app-rules"); s.press("Down"); s.press("Return"); time.sleep(.5); s.press("Escape"); s.until(lambda: os.path.exists(s.dir + "/run/linux-macos-ux/clipboard-watch.lock"), "recorder")
     pid = open(s.dir + "/run/linux-macos-ux/clipboard-watch.lock").read(); assert os.path.exists("/proc/" + pid)
+    icons = open(s.dir + "/run/linux-macos-ux/modes.lock").read(); assert os.path.exists("/proc/" + icons) and os.path.exists(s.dir + "/config/autostart/lmux-modes.desktop")
     no = subprocess.run([ROOT + "/scripts/undo.sh"], env=s.env, input="no\n", capture_output=True, text=True); assert "Nothing was changed" in no.stdout and no.returncode == 1
     s.open("AppB", "b1"); s.js("workspace.currentDesktop=workspace.desktops[0]"); s.key("Stage Manager"); time.sleep(1); before = s.state(); assert any(w["min"] for w in before.values())
     log = open(s.dir + "/undo.log", "w+"); s.kwin, old = None, s.kwin
@@ -270,6 +323,7 @@ def undo(s):
     keys = q("-c", "xfce4-keyboard-shortcuts", "-lv"); assert ROOT not in keys and "mine" in keys and "Super_L" in keys, keys
     assert q("-c", "xfce4-panel", "-p", "/panels").split()[-2:] == ["1", "2"]; assert q("-c", "xfce4-session", "-p", "/sessions/Failsafe/Client0_Command").split()[-2:] == ["xfwm4", "--replace"]
     time.sleep(.5); assert not os.path.exists("/proc/" + pid) or "Z" in open(f"/proc/{pid}/stat").read().split()[2]
+    assert not os.path.exists("/proc/" + icons), "bin/modes still runs"
     left = subprocess.run(["grep", "-rlE", "linux-macos-ux/bin|lmux: |lmux-(tiling|desk|stage|snapbar|clipboard|quick|look)", s.dir + "/config", s.dir + "/data"], capture_output=True, text=True).stdout.split()
     left = [f for f in left if not f.endswith(("before-lmux", ".rasi", "kglobalshortcutsrc", "kwinrc", "xfce4-session.xml", "xfce4-keyboard-shortcuts.xml")) and "/backups/" not in f]; assert not left, (left, [open(f).read()[-600:] for f in left])
     names = [os.path.join(a, x) for a, ds, fs in os.walk(s.dir) for x in ds + fs if x.startswith("lmux-")]; assert not names, names
@@ -409,7 +463,7 @@ def thunar(s):
     assert not [t for t in s.state() if t.endswith(".txt")]
     s.press("Control_L", "l"); s.press("space"); time.sleep(1); assert not [t for t in s.state() if t.endswith(".txt")], "Space in the location bar opened a file"
 
-SCENARIOS = {f.__name__: f for f in (thunar, file_search, gear, capture, delayed, clipboard, quick_look, workspaces, quick_settings, jump, focus, zones, side_zones, snap, snapbar, answers, look, rules, colours, undo)}
+SCENARIOS = {f.__name__: f for f in (thunar, file_search, gear, capture, delayed, clipboard, quick_look, workspaces, quick_settings, modes, timers, jump, focus, zones, side_zones, snap, snapbar, answers, look, rules, colours, undo)}
 live.SCENARIOS = {n: ((lambda s, f=f: (prepare(s), f(s))), {}) for n, f in SCENARIOS.items()}
 if __name__ == "__main__":
     names = sys.argv[1:] or list(SCENARIOS)

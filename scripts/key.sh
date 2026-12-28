@@ -10,3 +10,11 @@ key() { # key, command
   fi
   xfconf-query -c xfce4-keyboard-shortcuts -p "$path" -n -t string -s "$2"
 }
+stop_ours() { # name [option]    end our background program that holds the lock of that name
+  local lock="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/linux-macos-ux/$1.lock" pid
+  [ -s "$lock" ] || return 0
+  pid="$(cat "$lock")"
+  tr '\0' ' ' 2>/dev/null < "/proc/$pid/cmdline" | grep -q "bin/${2:-$1}" || return 0
+  kill "$pid"
+  for _ in $(seq 30); do [ -e "/proc/$pid" ] || break; sleep .1; done
+}

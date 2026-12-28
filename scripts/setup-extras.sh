@@ -43,6 +43,12 @@ printf '[Desktop Entry]\nType=Application\nName=Clipboard history\nExec=%s --wat
   > "$cfg/autostart/lmux-clipboard.desktop"
 plasma || setsid -f "$here/bin/clipboard" --watch >/dev/null 2>&1 </dev/null   # does nothing if it already runs
 
+# Mode icons and messages, in both desktops. An older copy may run, so start it afresh.
+printf '[Desktop Entry]\nType=Application\nName=Mode icons and messages\nExec=%s\nOnlyShowIn=XFCE;KDE;\n' "$here/bin/modes" \
+  > "$cfg/autostart/lmux-modes.desktop"
+stop_ours modes
+setsid -f "$here/bin/modes" >/dev/null 2>&1 </dev/null
+
 # Space in the file manager. Thunar rewrites its key file when it closes, so it must not be running.
 if ! command -v thunar >/dev/null; then :
 elif pgrep -u "$UID" -x -i thunar >/dev/null && ! grep -qs 'uca-action-lmux-quick-look" "space"' "$cfg/Thunar/accels.scm"; then

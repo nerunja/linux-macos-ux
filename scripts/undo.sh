@@ -12,6 +12,7 @@ if plasma; then cat <<T
 This will
   - turn off focus mode, the Mac look and the dock, and put Plasma's panel back
   - remove the keys, search entries, KWin scripts, app rules and Quick Look added from here
+  - stop the mode icons and messages, and any timers
   - give back the keys that Plasma had before, such as Super+1 to 4
 It keeps the packages, the WhiteSur theme files, your snippets and layouts, corners and workspaces, and this folder.
 T
@@ -20,6 +21,7 @@ This will
   - turn off focus mode, the Mac look and the dock, and bring the bottom panel back
   - go back to the xfwm4 window manager, now and at login
   - remove the keys, search entries, KWin scripts, app rules, clipboard recorder and Quick Look added from here
+  - stop the mode icons and messages, and any timers
 It keeps the packages, the WhiteSur theme files, your snippets and layouts, KWin's own settings, and this folder.
 T
 fi
@@ -43,12 +45,11 @@ keys() {
     esac
   done <<< "$all"
 }
-recorder() {
-  local lock="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/linux-macos-ux/clipboard-watch.lock" pid
-  rm -f "$cfg/autostart/lmux-clipboard.desktop"
-  [ -s "$lock" ] || return 0
-  pid="$(cat "$lock")"
-  if tr '\0' ' ' 2>/dev/null < "/proc/$pid/cmdline" | grep -q 'bin/clipboard --watch'; then kill "$pid"; fi
+recorder() { rm -f "$cfg/autostart/lmux-clipboard.desktop"; stop_ours clipboard-watch "clipboard --watch"; }
+modes() {
+  rm -f "$cfg/autostart/lmux-modes.desktop"
+  stop_ours modes
+  systemctl --user stop 'lmux-timer-*.timer' 2>/dev/null || true
 }
 login() {
   # only if it is ours; the list is what Xfce ships
@@ -92,6 +93,7 @@ step "Mac look off" "$here/bin/mac-look" off
 step "dock off" "$here/bin/dock" off
 step "app rules removed" "$here/bin/app-rules" --remove-all
 step "clipboard recorder stopped" recorder
+step "mode icons and timers stopped" modes
 ! xfce || step "keys removed" keys
 ! busctl --user status org.kde.kglobalaccel >/dev/null 2>&1 || step "KDE's keys given back" "$here/lib/plasma.py" undo
 step "Dolphin menu removed" menu_

@@ -11,6 +11,13 @@ function isOwn(w) { // on Wayland the terminal cannot be given a class, so its t
     return c === CLASS || /^(xfce4-terminal|konsole|org\.kde\.konsole)$/.test(c) && /^Scratchpad( — Konsole)?$/.test(w.caption);
 }
 
+// Tell bin/modes what is in the scratchpad. asked: the user has just put it in or taken it out, so a message may show.
+function report(asked) {
+    var w = pad && pad.window;
+    callDBus("org.lmux.Modes", "/", "org.lmux.Modes", "Report", "scratchpad", JSON.stringify(
+        w ? { app: String(w.resourceClass).toLowerCase(), title: String(w.caption), hidden: w.minimized } : null), asked);
+}
+
 function place() {
     if (!pad) return;
     var w = pad.window;
@@ -68,13 +75,7 @@ function toggle() {
     } else {
         pad.window.minimized = true;
     }
-}
-
-// The portal is the one way to a message whose arguments a KWin script can send.
-// The window's name goes in the title, which is never read as markup.
-function tell(w, text) {
-    callDBus("org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop", "org.freedesktop.portal.Notification",
-        "AddNotification", "lmux-scratchpad", { title: String(w.caption) || "Window", body: text });
+    if (pad) report(false);
 }
 
 function sendOrReturn() {
@@ -82,11 +83,10 @@ function sendOrReturn() {
     if (!w || !w.normalWindow) return;
     if (pad && pad.window === w) {
         release();
-        tell(w, "Out of the scratchpad: a normal window again.");
     } else {
         take(w);
-        tell(w, "Now in the scratchpad: it stays above all other windows, on every workspace. Press Super+Shift+S to take it out.");
     }
+    report(true);
 }
 
 function carry(index) {
@@ -97,13 +97,7 @@ function carry(index) {
     if (w && w.normalWindow) workspace.activeWindow = w;
 }
 
-function report() { // for bin/quick-settings
-    var w = pad && pad.window;
-    callDBus("org.lmux.Status", "/", "org.lmux.Status", "Report", "scratchpad", JSON.stringify(
-        w ? { app: String(w.resourceClass).toLowerCase(), title: String(w.caption), hidden: w.minimized } : null));
-}
-
-registerShortcut("lmux Status Scratchpad", "Scratchpad: tell quick settings what is in it", "", report);
+registerShortcut("lmux Status Scratchpad", "Scratchpad: tell bin/modes what is in it", "", function () { report(false); });
 registerShortcut("lmux Scratchpad", "Scratchpad: show or hide", "Meta+S", toggle);
 registerShortcut("lmux Scratchpad Send", "Scratchpad: put this window in, or take it out", "Meta+Shift+S", sendOrReturn);
 // With Shift held, KDE matches the symbol on the key, not the digit (US layout).
@@ -113,11 +107,11 @@ registerShortcut("lmux Scratchpad Send", "Scratchpad: put this window in, or tak
         function () { carry(n - 1); });
 });
 
-function adopt(w) { if (!pad && isOwn(w) && w.normalWindow) take(w); }
+function adopt(w) { if (!pad && isOwn(w) && w.normalWindow) { take(w); report(false); } }
 workspace.windowAdded.connect(function (w) {
     adopt(w);
     if (/konsole$/.test(String(w.resourceClass))) w.captionChanged.connect(function () { adopt(w); }); // it gets its title later
 });
-workspace.windowRemoved.connect(function (w) { if (pad && pad.window === w) { pad = null; placing.stop(); } });
+workspace.windowRemoved.connect(function (w) { if (pad && pad.window === w) { pad = null; placing.stop(); report(false); } });
 // Pick the scratchpad terminal up again after KWin restarts.
 workspace.windowList().forEach(adopt);

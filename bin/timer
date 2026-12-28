@@ -1,0 +1,77 @@
+#!/usr/bin/python3
+"""Timers that end in a message. The search starts them (type "10 min tea"); without options this lists them.
+
+  timer --start +SECONDS|@TIME [NAME]    from now, or at a time in seconds since 1970
+
+systemd does the waiting, so nothing of ours runs meanwhile. They are gone after logging out."""
+import json
+import os
+import sys
+import time
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"))
+import lmux  # noqa: E402
+
+UNIT = "lmux-timer-"
+
+
+def clock(at):
+    return time.strftime("%H:%M" if at - time.time() < 86400 else "%a %H:%M", time.localtime(at))
+
+
+def start(when, name):
+    at = int(when[1:]) + (int(time.time()) if when[0] == "+" else 0)
+    n = 0
+    while any(u.startswith(f"{UNIT}{at}-{n}.") for u, _ in units()):
+        n += 1
+    # by the clock, so that it is right after the computer has slept
+    ok = lmux.subprocess.run(["systemd-run", "--user", "--quiet", "--collect", f"--unit={UNIT}{at}-{n}", f"--description={name or 'Timer'}",
+                              f"--on-calendar=@{at}", "--timer-property=AccuracySec=1s", "--expand-environment=no",
+                              os.path.realpath(__file__), "--done", name], stdout=lmux.subprocess.DEVNULL, stderr=lmux.subprocess.DEVNULL).returncode == 0
+    if ok:
+        lmux.say(f"Timer: {name or 'set'}", f"Ends at {clock(at)}. Search for Timers to stop it")
+    else:
+        lmux.notify("Timer not started", "systemd did not accept it.", "dialog-warning")
+    return 0 if ok else 1
+
+
+def done(name):
+    if lmux.messages() == "big":
+        lmux.say(name or "Time is up", "Time is up" if name else "")
+    lmux.start("notify-send", "-a", "linux-macos-ux", "-i", "alarm-symbolic", "-u", "critical", name or "Timer", "Time is up")
+
+
+def units():
+    """[(unit, name)], first to end first."""
+    out = lmux.run("systemctl", "--user", "list-units", "--type=timer", "--output=json", UNIT + "*")
+    return sorted((u["unit"], u["description"]) for u in json.loads(out or "[]"))
+
+
+def left(seconds):
+    m = max(0, round(seconds / 60))
+    return "less than a minute" if m < 1 else f"{m} min" if m < 60 else f"{m // 60} h {m % 60} min"
+
+
+def choose():
+    while True:
+        found = units()
+        if not found:
+            return lmux.notify("No timers", "Press Super+Space and type a time and a name, such as 10 min tea.", "alarm-symbolic")
+        rows = []
+        for u, name in found:
+            at = int(u[len(UNIT):].split("-")[0])
+            rows.append((f"{name}  ·  {clock(at)}, in {left(at - time.time())}", "alarm-symbolic"))
+        got = lmux.menu(rows, "Enter: stop this timer  ·  Esc: close", "Timers")
+        if not got:
+            return
+        lmux.run("systemctl", "--user", "stop", found[got[0]][0])
+
+
+if __name__ == "__main__":
+    if sys.argv[1:2] == ["--start"] and len(sys.argv) > 2:
+        sys.exit(start(sys.argv[2], " ".join(sys.argv[3:])))
+    elif sys.argv[1:2] == ["--done"]:
+        done(" ".join(sys.argv[2:]))
+    elif len(sys.argv) > 1:
+        sys.exit(__doc__)
+    else:
+        choose()

@@ -71,11 +71,22 @@ a strip at an edge of the screen; click one to bring it in. Switching by Alt+Tab
 | Super+K | Searchable list of all shortcuts (`bin/shortcuts --print` for the terminal) |
 
 A window in the scratchpad stays above all others, on every workspace, so windows you switch to can open behind it.
-If you put one there by mistake, click it and press Super+Shift+S again. A message says when a window goes in or out.
+If you put one there by mistake, click it and press Super+Shift+S again. A [message](#modes-icons-and-messages) says when a window goes in or out.
 
 The scratchpad holds one window. Super+Shift+number assumes a US keyboard layout. If KWin restarts, a scratchpad
 terminal is picked up again; any other window stays on all workspaces and above others until changed by hand
 (Alt+F8, Alt+F12).
+
+## Modes: icons and messages
+
+The panel shows an icon for each of these while it is on, for the workspace you are on: Stage Manager, tiling and the scratchpad. Point
+at an icon for its name and state; click it for quick settings.
+
+Large text in the centre of the screen says when you switch one of them, and which key undoes it. It never takes the keyboard, and clicks go
+through it. Super+S, which only shows or hides the scratchpad, says nothing. To get small notifications instead, or none, press Super+Space,
+click the gear and choose Messages, or run `bin/modes --messages big|small|off`.
+
+Both come from `bin/modes`, a small program that starts at login and sleeps until a mode changes.
 
 ## Search
 
@@ -90,7 +101,18 @@ terminal is picked up again; any other window stays on all workspaces and above 
 
 A sum or a conversion typed in the app search is answered in the list, and Enter copies the answer: `18% of 2450`,
 `200 + 10%`, `sqrt(2)`, `5 miles in km`, `72 f to c`, `255 in hex`, `5 lakh * 3`. There are no currencies, as rates would
-need the internet. After an update of rofi the answers stop until `answers/install.sh` is run again.
+need the internet. After an update of rofi answers and timers stop until `answers/install.sh` is run again.
+
+The search also does things: type `tile`, `stage`, `scratchpad`, `do not disturb`, `night light`, `dark`, `light`, `lock`, `sleep` or
+`log out`. Log out opens the desktop's own window, which asks first. The two Mac look entries turn the Mac look on, and keep those colours
+in the evening too.
+
+### Timers
+
+Type a time and a name in the app search and press Enter: `10 min tea`, `1h 30m`, `at 15:30 call` or `at 3pm`. When it is over, you get the
+large message and a notification that stays until you close it. Search for `timers` to see them, and to stop one with Enter.
+
+Logging out or restarting ends them. If the computer is asleep at the time, the message comes when it wakes up.
 
 Files never appear among the apps. File search reads your home folder each time, so new files show at once. It skips
 hidden files and whatever is listed in `~/.config/linux-macos-ux/search-exclude`. To forget recent items, delete

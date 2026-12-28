@@ -143,7 +143,13 @@ Decide where an app opens, how big, and whether it is tiled.
 > [!WARNING]
 > **One window stays on top of everything, and switching windows seems broken?** That window is in the scratchpad.
 > **Super+Shift+S** puts the current window there, and it is easy to press by mistake: on Windows it takes a screenshot.
-> Click the window and press **Super+Shift+S** again to take it out. A message tells you each time a window goes in or out.
+> Click the window and press **Super+Shift+S** again to take it out. A large message tells you each time a window goes in or out.
+
+### Always know which mode is on
+
+**[Icons in the panel](docs/guide.md#modes-icons-and-messages)** show when Stage Manager, tiling or the scratchpad is on. Click one for
+quick settings, where you can change it. And when a key switches a mode, large text in the middle of the screen says so, with the key
+that undoes it. Prefer small notifications, or none? That is in the settings.
 
 ## Find anything, do anything
 
@@ -239,6 +245,9 @@ Dims all but the current window and holds back notifications.
 </td>
 </tr>
 </table>
+
+Type `10 min tea` or `at 15:30 call` in the search to set a [timer](docs/guide.md#timers), or `lock`, `tile`, `do not disturb` or `dark` to
+[do it from there](docs/guide.md#search).
 
 Super+Alt+1 to 9 also start or go to the [apps in the dock](docs/guide.md#go-to-an-app).
 
@@ -359,7 +368,7 @@ Xfce's own binding for Super swallows KWin's Super shortcuts. Switching to xfwm4
 To go back for now on Xfce, run `bin/wm-switch xfwm4`; `bin/wm-switch kwin` returns.
 
 To remove everything, run `linux-macos-ux undo`, or `scripts/undo.sh` in a clone. It says what it will do and asks first. It turns everything off, goes back to
-xfwm4, and takes away the keys, search entries, KWin scripts, app rules, clipboard recorder and Quick Look. If it asks you to
+xfwm4, and takes away the keys, search entries, KWin scripts, app rules, clipboard recorder, mode icons, timers and Quick Look. If it asks you to
 close Thunar, do so and run it again. It keeps the packages, the WhiteSur files, KWin's own settings, and your snippets and
 layouts in `~/.config/linux-macos-ux`. On Plasma it also gives back the keys Plasma had before. If tiling is on, windows stay where it put them.
 
@@ -375,7 +384,7 @@ The settings saved by `scripts/backup.sh` are in `~/.local/share/linux-macos-ux/
 | `scripts/` | The separate setup steps, and undo |
 | `config/` | Search window styles and the default list of folders to skip |
 | `tiling/`, `desk/`, `stage/`, `snapbar/` | KWin scripts: tiling and snapping; scratchpad and workspace keys; Stage Manager; layouts at the top edge |
-| `answers/` | rofi add-on for sums and conversions |
+| `answers/` | rofi add-on for sums, conversions and timers |
 | `docs/` | The [guide](docs/guide.md) and the pictures |
 | `packaging/` | `build-deb.sh VERSION` builds the `.deb` from the last commit into `dist/`; run it on Ubuntu 26.04 |
 
@@ -383,7 +392,7 @@ The settings saved by `scripts/backup.sh` are in `~/.local/share/linux-macos-ux/
 
 ```bash
 node --test tiling/tests/logic.test.js stage/tests/logic.test.js
-python3 tiling/tests/test_answer.py  # sums and conversions
+python3 tiling/tests/test_answer.py  # sums, conversions and timers
 python3 tiling/tests/live.py         # everything, in real KWin on private virtual displays; needs Xvfb and GTK 3
 python3 tiling/tests/live.py stage   # only the named scenarios
 python3 tiling/tests/live.py --wayland  # those that need no real mouse or keyboard, in kwin_wayland on a virtual screen
@@ -408,6 +417,7 @@ manager is the same KWin that this project uses on Xfce. The keys and features a
 | Dock | Crystal Dock instead of Plank; Plasma's panel moves to the top while the dock is on. It is always in the middle of its edge |
 | Mac look | Also switches Plasma's colours between light and dark |
 | Quick Look | In Dolphin it is in the right-click menu; Space works in Thunar |
+| Mode icons and messages, timers, tiling and scratchpad buttons in quick settings | Written for it, but not tried there yet |
 | Scratchpad | Konsole if you have it, else Xfce's terminal |
 
 ## License

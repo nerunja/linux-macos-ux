@@ -15,5 +15,5 @@ fi
 mkdir -p "$dest"
 gcc -shared -fPIC -O2 -Wall -o "$tmp/answers.so" "$here/answers.c" -I"$headers" $(pkg-config --cflags --libs glib-2.0 gmodule-2.0 cairo)
 mv "$tmp/answers.so" "$dest/answers.so"
-stat -Lc "%s %Y" "$(command -v rofi)" > "$dest/built-for"   # bin/spotlight leaves the row out for any other rofi
-echo "Search now answers sums and conversions."
+stat -Lc "%s %Y 2" "$(command -v rofi)" > "$dest/built-for"   # bin/spotlight leaves the row out for any other rofi, or if it is older than the 2
+echo "Search now answers sums and conversions, and starts timers."

@@ -46,7 +46,7 @@ plasma_packages=(
 ! plasma || packages=("${plasma_packages[@]}")
 # To build the answers row in the search. The .deb brings it ready-made for one version of rofi.
 building=(gcc libc6-dev pkgconf libglib2.0-dev libcairo2-dev)
-built() { [ "$(cat "$here/answers/built/built-for" 2>/dev/null)" = "$(stat -Lc '%s %Y' "$(command -v rofi)" 2>/dev/null)" ]; }
+built() { [ "$(cat "$here/answers/built/built-for" 2>/dev/null)" = "$(stat -Lc '%s %Y 2' "$(command -v rofi)" 2>/dev/null)" ]; }
 built || packages+=("${building[@]}")
 undo="$here/scripts/undo.sh" again="this"
 [ "$here" != /usr/lib/linux-macos-ux ] || { undo="linux-macos-ux undo"; again="linux-macos-ux setup"; }
@@ -131,7 +131,7 @@ for s in tiling desk stage snapbar; do step "$s" "$here/$s/install.sh"; done
 
 say "Search, keys and tools"
 step "Search" "$here/scripts/setup-search.sh"
-built || step "Sums in the search" "$here/answers/install.sh"
+built || step "Sums and timers in the search" "$here/answers/install.sh"
 . "$here/scripts/thunar.sh"
 if command -v thunar >/dev/null && ! grep -qs 'uca-action-lmux-quick-look" "space"' "$cfg/Thunar/accels.scm"; then
   if [ "$yes" = 0 ] && thunar_runs && thunar_windows; then read -r -p "Close the file manager's windows, then press Enter. " _; fi

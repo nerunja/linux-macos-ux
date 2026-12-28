@@ -1,6 +1,8 @@
 #!/usr/bin/python3
 """Sound, network, night light, desktop switches and power in one small window. Esc closes it.
-It also says how this workspace is tiled and what is in the scratchpad; --status prints only that."""
+It also says how this workspace is tiled and what is in the scratchpad; --status prints only that, and if Stage Manager is on.
+  --flip NAME   change the switch with that name, such as "Night light"
+  --power NAME  Lock, Sleep, or Log out (which asks first)"""
 import json
 import glob
 import os
@@ -88,57 +90,31 @@ def stage_on():
     return "IsViewable" in run("xwininfo", "-name", "lmux-stage")
 
 
-STATUS = "org.lmux.Status"
-
-
-def app_name(cls):
-    info = lmux.app_for([cls])
-    return info.get_display_name() if info else cls
-
-
-def describe(kind, data):
-    """(label, what it says) for a report of the tiling or scratchpad script."""
-    if kind == "tiling":
-        if data["scope"] == "app":
-            return "Tiling", f"only {app_name(data['app'])}" if data["app"] else "one app, none chosen yet"
-        return "Tiling", {"all": "all apps", "off": "off"}[data["scope"]]
-    if not data:
-        return "Scratchpad", "empty"
-    name = "Terminal" if data["app"] == "lmux-scratchpad" else data["title"] or app_name(data["app"])
-    return "Scratchpad", f"{name} ({'hidden' if data['hidden'] else 'showing'})"
-
-
 def ask_scripts(told):
-    """Have both KWin scripts report; told(kind, data) runs for each that answers."""
-    info = Gio.DBusNodeInfo.new_for_xml(f'<node><interface name="{STATUS}"><method name="Report">'
-                                        '<arg type="s" direction="in"/><arg type="s" direction="in"/></method></interface></node>')
-
-    def report(_bus, _sender, _path, _interface, _method, args, call):
-        call.return_value(None)
-        kind, data = args.unpack()
-        told(kind, json.loads(data))
+    """told(kind, data) runs for each KWin script that answers, and whenever something changes. bin/modes passes it on."""
+    bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+    bus.signal_subscribe(lmux.MODES, lmux.MODES, "Changed", "/", None, Gio.DBusSignalFlags.NONE,
+                         lambda *a: told(a[5][0], json.loads(a[5][1])))
 
     def ready(*_):
-        for name in "Tiling", "Scratchpad":
+        for name in "Stage", "Tiling", "Scratchpad":
             lmux.kwin_action("lmux Status " + name)
 
-    bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
-    bus.register_object_with_closures2("/", info.interfaces[0], report, None, None)
-    Gio.bus_own_name_on_connection(bus, STATUS, Gio.BusNameOwnerFlags.REPLACE | Gio.BusNameOwnerFlags.ALLOW_REPLACEMENT, ready, None)
+    Gio.bus_watch_name_on_connection(bus, lmux.MODES, Gio.BusNameWatcherFlags.NONE, ready, lambda *_: lmux.start(lmux.BIN + "/modes"))
 
 
 def print_status():
     loop, got = GLib.MainLoop(), {}
 
     def told(kind, data):
-        got[kind] = describe(kind, data)
-        if len(got) == 2:
+        got[kind] = lmux.describe(kind, data)
+        if len(got) == 3:
             loop.quit()
 
     ask_scripts(told)
-    GLib.timeout_add(1500, loop.quit)
+    GLib.timeout_add(3000, loop.quit)
     loop.run()
-    for kind in "tiling", "scratchpad":
+    for kind in "stage", "tiling", "scratchpad":
         if kind in got:
             print(": ".join(got[kind]))
 
@@ -298,7 +274,7 @@ class Panel(Gtk.Window):
             name = Gtk.Label(xalign=0, width_chars=11)
             r.pack_start(name, False, False, 0)
             value = Gtk.Box(spacing=8, homogeneous=True)
-            does = [lambda b, a=a: self.tile(b, a) for a in ("Tile Off", "Tile All", "Tile Front App")] \
+            does = [lambda b, a=a: self.tile(b, a) for a in ("Tile Off", "Set Tile All", "Set Tile Front App")] \
                 if kind == "tiling" else [self.scratchpad]
             for do in does:
                 b = self.button("", None, do)
@@ -312,12 +288,14 @@ class Panel(Gtk.Window):
             rows[kind] = r, name
 
         def told(kind, data):
+            if kind not in rows:
+                return
             r, name = rows[kind]
-            text = describe(kind, data)
+            text = lmux.describe(kind, data)
             name.set_text(text[0])
             if kind == "tiling":
                 app = data["app"] if data["scope"] == "app" else data["front"]
-                only = f"Only {app_name(app)}" if app else "One app"
+                only = f"Only {lmux.app_name(app)}" if app else "One app"
                 for b, label, scope in zip(choices, ("Off", "All apps", only), ("off", "all", "app")):
                     b.set_label(label)
                     b.set_tooltip_text(label)
@@ -339,15 +317,12 @@ class Panel(Gtk.Window):
         ask_scripts(told)
 
     def tile(self, b, action):
-        if not b.on:  # the script's actions would turn the mode in use off again
+        if not b.on:
             lmux.kwin_action("lmux " + action)
-            lmux.kwin_action("lmux Status Tiling")
 
     def scratchpad(self, b):
         lmux.kwin_action("lmux Scratchpad")
-        if b.on:  # it was showing, so now it is hidden
-            lmux.kwin_action("lmux Status Scratchpad")
-        else:  # make way for the window that comes up
+        if not b.on:  # make way for the window that comes up
             Gtk.main_quit()
 
     def paint(self, b):
@@ -395,6 +370,20 @@ if __name__ == "__main__":
     if "--status" in sys.argv:
         print_status()
         sys.exit()
+    if "--flip" in sys.argv:
+        text, _, state, change = next(x for x in SWITCHES if x[0] == sys.argv[-1])
+        on = state()
+        if on is None:
+            sys.exit(text + " is not available here")
+        change(not on)
+        lmux.say(f"{text}: {'off' if on else 'on'}")
+        sys.exit()
+    if "--power" in sys.argv:
+        command = next(x[2] for x in POWER if x[0] == sys.argv[-1])
+        if sys.argv[-1] == "Log out":  # from here, the desktop's own window has to ask
+            command = ["busctl", "--user", "call", "org.kde.LogoutPrompt", "/LogoutPrompt", "org.kde.LogoutPrompt", "promptLogout"] \
+                if lmux.WAYLAND else ["xfce4-session-logout"]
+        sys.exit(lmux.start(*command).wait())
     lock = lmux.only_one("quick-settings")
     if not lock:  # the key closes it again
         lmux.stop_other("quick-settings")

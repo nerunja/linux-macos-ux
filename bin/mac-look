@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # macOS-style theme, icons and window buttons (WhiteSur).
 #   mac-look on [light|dark] | off | toggle | status | colour
+#   mac-look colours light|dark    turn it on in these colours, and keep them in the evening too
 #   mac-look auto on [07:00 19:00] | off | status    light from the first time, dark from the second
 # "on" records your current look first; "off" puts it back.
 set -euo pipefail
@@ -141,6 +142,7 @@ auto_off() {
 }
 case "${1:-}" in
   colour) colour ;;
+  colours) case "${2:-}" in light|dark) auto_off; on "$2" ;; *) echo "Usage: mac-look colours light|dark" >&2; exit 2 ;; esac ;;
   auto) case "${2:-}" in
       on) auto_on "${3:-07:00}" "${4:-19:00}" ;;
       off) auto_off ;;

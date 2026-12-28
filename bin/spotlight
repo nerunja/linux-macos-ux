@@ -76,7 +76,7 @@ def answers():
         try:
             s = os.stat(shutil.which("rofi"))
             with open(folder + "/built-for", encoding="utf-8") as f:
-                if f.read().split() == [str(s.st_size), str(int(s.st_mtime))]:
+                if f.read().split() == [str(s.st_size), str(int(s.st_mtime)), "2"]:
                     return ["-plugin-path", folder, "-combi-modes", "drun,window,answers"]
         except (OSError, TypeError):
             pass
@@ -102,7 +102,8 @@ def apps():
                               "-kb-element-next", "", "-kb-mode-next", "Tab", "-on-mode-changed", f"touch {tmp}/files",
                               "-kb-screenshot", "Alt+s", *extra],
                              env={**os.environ, "ROFI_PNG_OUTPUT": tmp + "/settings",
-                                  "LMUX_ANSWER": str(Path(__file__).resolve().parent.parent / "lib/answer.py")})
+                                  "LMUX_ANSWER": str(Path(__file__).resolve().parent.parent / "lib/answer.py"),
+                                  "LMUX_TIMER": str(Path(__file__).resolve().parent / "timer")})
         while p.poll() is None:
             asked = os.listdir(tmp)
             if asked:
@@ -250,6 +251,7 @@ def files(typed=""):
 # --- settings ---
 
 HIDE = {"off": "never", "app": "when the current app needs the space", "smart": "when any window needs the space", "on": "always"}
+MESSAGES = {"big": "large, in the centre", "small": "small, as a notification", "off": "off"}
 SIDES = {"bottom": "left center right", "top": "left center right", "left": "top center bottom", "right": "top center bottom"}
 
 
@@ -295,6 +297,12 @@ def settings():
             command("mac-look", "auto", "off")
             command("mac-look", "on", value)
 
+    def told():
+        value = choose("Messages", [(t[0].upper() + t[1:], v) for v, t in MESSAGES.items()], lmux.messages())
+        if value:
+            lmux.messages(value)
+            lmux.say("Messages look like this")
+
     while True:
         rows = []  # text, icon, what it does, whether to come back here
         if lmux.GLib.find_program_in_path("crystal-dock" if lmux.WAYLAND else "plank"):
@@ -311,6 +319,7 @@ def settings():
             auto = command("mac-look", "auto", "status")
             colour = command("mac-look", "colour")
             rows.append(("Colours: " + (colour if auto == "off" else "light from {}, dark from {}".format(*auto.split())), "weather-clear-night", colours, True))
+        rows.append((f"Messages: {MESSAGES[lmux.messages()]}", "dialog-information", told, True))
         for name in "quick-settings", "app-rules", "set-tiling", "set-corners", "set-workspaces", "set-effects", "set-rules", "side-zones", "zones", "set-search", "shortcuts":
             info = lmux.app("lmux-" + name)
             if info:

@@ -223,6 +223,13 @@ function front() {
     return workspace.stackingOrder.filter(function (w) { return tileable(w) && !w.minimized && onDesktop(w, d); }).pop();
 }
 
+// Tell bin/modes how this workspace is tiled. asked: the user has just changed it, so a message may show.
+function report(asked) {
+    var s = space(workspace.currentDesktop), w = front();
+    callDBus("org.lmux.Modes", "/", "org.lmux.Modes", "Report", "tiling",
+        JSON.stringify({ scope: s.scope, app: s.app, front: w ? appOf(w) : "" }), asked);
+}
+
 function setScope(scope, others, window) {
     var desktop = workspace.currentDesktop, s = space(desktop), w = window || workspace.activeWindow;
     var app = w && tileable(w) ? appOf(w) : "";
@@ -237,6 +244,7 @@ function setScope(scope, others, window) {
         else raiseApp(desktop, app);
     }
     sync();
+    report(true);
 }
 
 // --- snap layouts: bin/snap shows them, this side knows the windows and moves them ---
@@ -397,6 +405,7 @@ function removed(w) {
         bringBack(d, s);
         s.app = "";
         if (loginMode !== 2) s.scope = "off";
+        report(false);
     });
     later();
 }
@@ -407,6 +416,7 @@ function activated(w) {
     if (s.scope === "app" && !s.app && tileable(w)) {
         s.app = appOf(w);
         later();
+        report(false);
     }
 }
 
@@ -443,14 +453,15 @@ registerShortcut("lmux Tile App", "Tiling: current app only", "Meta+Alt+C", func
 registerShortcut("lmux Tile App Alternate", "Tiling: current app only, other apps handled the other way", "Meta+Alt+Shift+C",
     function () { setScope("app", othersDefault === "move" ? "leave" : "move"); });
 registerShortcut("lmux Tile Off", "Tiling: off", "Meta+Alt+O", function () { setScope("off"); });
-function report() { // for bin/quick-settings
-    var s = space(workspace.currentDesktop), w = front();
-    callDBus("org.lmux.Status", "/", "org.lmux.Status", "Report", "tiling",
-        JSON.stringify({ scope: s.scope, app: s.app, front: w ? appOf(w) : "" }));
-}
-registerShortcut("lmux Status Tiling", "Tiling: tell quick settings the mode", "", report);
-registerShortcut("lmux Tile Front App", "Tiling: only the app of the front window", "", // for bin/quick-settings
-    function () { var w = front(); if (w) setScope("app", othersDefault, w); });
+registerShortcut("lmux Status Tiling", "Tiling: tell bin/modes the mode", "", function () { report(false); });
+// For quick settings and the search: unlike the keys, these do not turn the mode off when it is on already.
+registerShortcut("lmux Set Tile All", "Tiling: all apps, from a menu", "", function () {
+    if (space(workspace.currentDesktop).scope !== "all") setScope("all"); else report(true);
+});
+registerShortcut("lmux Set Tile Front App", "Tiling: only the app in front, from a menu", "", function () {
+    var w = front(), s = space(workspace.currentDesktop);
+    if (w && (s.scope !== "app" || s.app !== appOf(w))) setScope("app", othersDefault, w); else report(true);
+});
 registerShortcut("lmux Retile", "Tiling: arrange again", "", function () { // for bin/workspace, once it has placed windows
     members(workspace.currentDesktop).forEach(function (w) { if (w.maximizeMode !== 0) w.setMaximize(false, false); });
     sync();
@@ -469,6 +480,7 @@ workspace.windowList().forEach(watch);
 workspace.windowAdded.connect(function (w) { watch(w); later(); });
 workspace.windowRemoved.connect(removed);
 workspace.windowActivated.connect(activated);
+workspace.currentDesktopChanged.connect(function () { report(false); });
 workspace.desktopsChanged.connect(later);
 workspace.screensChanged.connect(later);
 workspace.virtualScreenGeometryChanged.connect(later);

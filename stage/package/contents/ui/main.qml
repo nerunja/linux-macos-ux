@@ -125,6 +125,7 @@ Window {
         property var watched: ({}) // id -> window
         property bool busy: false
         property bool renewing: false
+        property bool asked: false
 
         property bool active: false       // is the stage on for the workspace being shown
         property var entries: []          // the strip: { app, title, count, icon }
@@ -238,6 +239,7 @@ Window {
         function toggle() {
             const desktop = Workspace.currentDesktop, s = stage(desktop), front = Workspace.activeWindow;
             s.on = !s.on;
+            asked = true;
             s.current = "";
             if (!s.on) {
                 busy = true;
@@ -246,7 +248,15 @@ Window {
                 if (front) Workspace.activeWindow = front;
             }
             refresh();
+            asked = false;
         }
+
+        // Tell bin/modes whether it is on for the workspace being shown. asked: the user has just changed it.
+        function report() {
+            modes.arguments = ["stage", JSON.stringify({ on: active }), asked];
+            modes.call();
+        }
+        onActiveChanged: report()
 
         function bring(app) {
             const desktop = Workspace.currentDesktop, s = stage(desktop);
@@ -349,6 +359,12 @@ Window {
                 later.restart();
                 renew.restart();
             }
+        }
+        DBusCall { id: modes; service: "org.lmux.Modes"; path: "/"; dbusInterface: "org.lmux.Modes"; method: "Report" }
+        ShortcutHandler {
+            name: "lmux Status Stage"
+            text: "Stage Manager: tell bin/modes if it is on"
+            onActivated: root.report()
         }
         ShortcutHandler {
             name: "lmux Stage Manager"

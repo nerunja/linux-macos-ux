@@ -230,6 +230,56 @@ def kwin_action(name):
         "invokeShortcut", "s", name)
 
 
+# --- modes: what is on, as the KWin scripts report it to bin/modes ---
+
+MODES = "org.lmux.Modes"
+MESSAGES = "big", "small", "off"
+
+
+def app_name(cls):
+    info = app_for([cls])
+    return info.get_display_name() if info else cls
+
+
+def pad_name(data):
+    return "Terminal" if data["app"] == "lmux-scratchpad" else data["title"] or app_name(data["app"])
+
+
+def mode_on(kind, data):
+    return bool(data) and data.get("on", True) and data.get("scope") != "off"
+
+
+def describe(kind, data):
+    """(name, state) in words for what a script reported."""
+    if kind == "stage":
+        return "Stage Manager", "on" if data["on"] else "off"
+    if kind == "tiling":
+        if data["scope"] == "app":
+            return "Tiling", f"only {app_name(data['app'])}" if data["app"] else "one app, none chosen yet"
+        return "Tiling", {"all": "all apps", "off": "off"}[data["scope"]]
+    return "Scratchpad", f"{pad_name(data)} ({'hidden' if data['hidden'] else 'showing'})" if data else "empty"
+
+
+def messages(change=None):
+    """How messages show: one of MESSAGES."""
+    path = CONFIG + "/messages"
+    if change:
+        os.makedirs(CONFIG, exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(change + "\n")
+    try:
+        with open(path, encoding="utf-8") as f:
+            now = f.read().strip()
+    except OSError:
+        now = ""
+    return now if now in MESSAGES else MESSAGES[0]
+
+
+def say(title, text=""):
+    """A message in the style the user chose. Nothing if bin/modes does not run."""
+    run("busctl", "--user", "--auto-start=no", "--", "call", MODES, "/", MODES, "Say", "ss", title, text)
+
+
 # --- GTK look ---
 
 def layer(w, keyboard=True, whole=False, **edges):

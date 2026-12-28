@@ -1,0 +1,252 @@
+#!/usr/bin/python3
+"""Shows which modes are on: an icon in the panel for each, and a message when one changes. Runs in the background from login.
+The KWin scripts report to it over D-Bus, so it sleeps until something changes.
+
+  modes                           run, unless it already does
+  modes --say TITLE [TEXT]        show a message
+  modes --messages [big|small|off]    big in the centre (default), small as a notification, or none; without a word: say which"""
+import os
+import sys
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"))
+import lmux  # noqa: E402
+import json  # noqa: E402
+from gi.repository import Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
+import cairo  # noqa: E402
+
+WATCHER = "org.kde.StatusNotifierWatcher"
+XML = f"""<node><interface name="{lmux.MODES}">
+<method name="Report"><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="b" direction="in"/></method>
+<method name="Say"><arg type="s" direction="in"/><arg type="s" direction="in"/></method>
+<signal name="Changed"><arg type="s"/><arg type="s"/></signal>
+</interface></node>"""
+ITEM = """<node><interface name="org.kde.StatusNotifierItem">
+<property name="Category" type="s" access="read"/><property name="Id" type="s" access="read"/>
+<property name="Title" type="s" access="read"/><property name="Status" type="s" access="read"/>
+<property name="WindowId" type="i" access="read"/><property name="ItemIsMenu" type="b" access="read"/>
+<property name="IconName" type="s" access="read"/><property name="IconPixmap" type="a(iiay)" access="read"/>
+<property name="ToolTip" type="(sa(iiay)ss)" access="read"/>
+<method name="Activate"><arg type="i" direction="in"/><arg type="i" direction="in"/></method>
+<method name="SecondaryActivate"><arg type="i" direction="in"/><arg type="i" direction="in"/></method>
+<method name="ContextMenu"><arg type="i" direction="in"/><arg type="i" direction="in"/></method>
+<method name="Scroll"><arg type="i" direction="in"/><arg type="s" direction="in"/></method>
+<signal name="NewTitle"/><signal name="NewToolTip"/>
+</interface></node>"""
+SHAPES = {  # white boxes on a blue tile, in 22nds: x, y, width, height
+    "stage": [(4, 5, 3, 3), (4, 9.5, 3, 3), (4, 14, 3, 3), (9, 5, 9, 12)],
+    "tiling": [(4, 5, 6.5, 12), (11.5, 5, 6.5, 5.5), (11.5, 11.5, 6.5, 5.5)],
+    "scratchpad": [(6, 4, 10, 9), (4, 15.5, 14, 2)],
+}
+
+
+def pixmap(kind, size):
+    """ARGB, most significant byte first, as the tray wants it."""
+    s = cairo.ImageSurface(cairo.FORMAT_ARGB32, size, size)
+    c = cairo.Context(s)
+    c.scale(size / 22, size / 22)
+    for x, y, r in (16, 6, 0), (16, 16, 1), (6, 16, 2), (6, 6, 3):
+        c.arc(x, y, 5, (r - 1) * 1.5707963, r * 1.5707963)
+    c.close_path()
+    c.set_source_rgb(.04, .52, 1)
+    c.fill()
+    c.set_source_rgb(1, 1, 1)
+    for box in SHAPES[kind]:
+        c.rectangle(*box)
+    c.fill()
+    s.flush()
+    data = bytearray(s.get_data())
+    if sys.byteorder == "little":
+        data[0::4], data[1::4], data[2::4], data[3::4] = data[3::4], data[2::4], data[1::4], data[0::4]
+    return size, size, bytes(data)
+
+
+class Icon:
+    """One icon in the panel. It has a connection of its own: closing that is what removes it, whatever the panel."""
+    def __init__(self, kind, text):
+        self.kind, self.text = kind, text
+        self.bus = Gio.DBusConnection.new_for_address_sync(
+            Gio.dbus_address_get_for_bus_sync(Gio.BusType.SESSION, None),
+            Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION, None, None)
+        self.bus.register_object_with_closures2("/StatusNotifierItem", Gio.DBusNodeInfo.new_for_xml(ITEM).interfaces[0],
+                                                self.called, self.get, None)
+        self.register()
+
+    def register(self):
+        self.bus.call(WATCHER, "/StatusNotifierWatcher", WATCHER, "RegisterStatusNotifierItem",
+                      GLib.Variant("(s)", (self.bus.get_unique_name(),)), None, Gio.DBusCallFlags.NO_AUTO_START, -1, None, None)
+
+    def called(self, _bus, _sender, _path, _interface, method, _args, call):
+        call.return_value(None)
+        if method != "Scroll":
+            lmux.start(lmux.BIN + "/quick-settings")
+
+    def get(self, _bus, _sender, _path, _interface, name):
+        return {"Category": lambda: GLib.Variant("s", "ApplicationStatus"), "Id": lambda: GLib.Variant("s", "lmux-" + self.kind),
+                "Title": lambda: GLib.Variant("s", self.text), "Status": lambda: GLib.Variant("s", "Active"),
+                "WindowId": lambda: GLib.Variant("i", 0), "ItemIsMenu": lambda: GLib.Variant("b", False),
+                "IconName": lambda: GLib.Variant("s", ""),
+                "IconPixmap": lambda: GLib.Variant("a(iiay)", [pixmap(self.kind, n) for n in (22, 44, 88)]),
+                "ToolTip": lambda: GLib.Variant("(sa(iiay)ss)", ("", [], self.text, ""))}[name]()
+
+    def rename(self, text):
+        if text != self.text:
+            self.text = text
+            for signal in "NewTitle", "NewToolTip":
+                self.bus.emit_signal(None, "/StatusNotifierItem", "org.kde.StatusNotifierItem", signal, None)
+
+    def remove(self):
+        self.bus.close(None, None)
+
+
+class Message(Gtk.Window):
+    """Large text in the middle of the screen. It never takes the keyboard, and clicks go through it."""
+    def __init__(self):
+        super().__init__(type=Gtk.WindowType.TOPLEVEL if lmux.WAYLAND else Gtk.WindowType.POPUP, title="lmux-message",
+                         accept_focus=False, focus_on_map=False, decorated=False, resizable=False, type_hint=Gdk.WindowTypeHint.NOTIFICATION)
+        lmux.layer(self, keyboard=False)
+        visual = self.get_screen().get_rgba_visual()
+        if visual:
+            self.set_visual(visual)
+        lmux.style(self)
+        self.title, self.text = Gtk.Label(), Gtk.Label()
+        self.box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        self.box.add(self.title)
+        self.box.add(self.text)
+        self.add(self.box)
+        self.box.show()
+        self.title.show()
+        self.timer = 0
+        self.connect("size-allocate", lambda *_: self.place())
+
+    def monitor(self):  # the one with the pointer
+        d = self.get_display()
+        _, x, y = d.get_default_seat().get_pointer().get_position()
+        return (d.get_monitor_at_point(x, y) or d.get_monitor(0)).get_geometry()
+
+    def place(self):
+        if not lmux.WAYLAND:
+            m, (w, h) = self.area, self.get_size()
+            self.move(m.x + (m.width - w) // 2, m.y + (m.height - h) // 2)
+
+    def say(self, title, text, seconds):
+        self.area = m = self.monitor()
+        big = max(32, round(m.height * .04))  # readable on a 4K screen without scaling, too
+        for label, words, size, heavy in (self.title, title, big, True), (self.text, text, max(15, round(big * .4)), False):
+            a = Pango.AttrList()
+            a.insert(Pango.attr_size_new_absolute(size * Pango.SCALE))
+            if heavy:
+                a.insert(Pango.attr_weight_new(Pango.Weight.BOLD))
+            label.set_attributes(a)
+            label.set_text(" ".join(words.split()))
+            if label.get_preferred_width()[1] > m.width * .7:
+                label.set_size_request(int(m.width * .7), -1)
+                label.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
+                label.set_max_width_chars(1)  # no wider than asked for
+        self.text.set_visible(bool(text))
+        self.box.set_spacing(big // 4)
+        self.box.set_border_width(big * 2 // 3)
+        self.show()
+        self.get_window().set_opaque_region(None)  # GTK counts the round corners as solid, and KWin then leaves them black
+        self.get_window().input_shape_combine_region(cairo.Region(), 0, 0)
+        self.get_window().raise_()
+        self.timer = GLib.timeout_add(int(seconds * 1000), self.over)
+
+    def over(self):
+        if self.timer:
+            GLib.source_remove(self.timer)
+            self.timer = 0
+            self.destroy()
+        return False
+
+
+class Modes:
+    def __init__(self):
+        self.now, self.icons, self.message, self.last = {}, {}, None, 0
+        self.bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        self.bus.register_object_with_closures2("/", Gio.DBusNodeInfo.new_for_xml(XML).interfaces[0], self.called, None, None)
+        Gio.bus_own_name_on_connection(self.bus, lmux.MODES, Gio.BusNameOwnerFlags.NONE, None, None)
+        watch = lambda name, here, gone: Gio.bus_watch_name_on_connection(self.bus, name, Gio.BusNameWatcherFlags.NONE, here, gone)
+        watch(WATCHER, lambda *_: [i.register() for i in self.icons.values()], None)
+        watch("org.kde.KWin", lambda *_: self.ask(), lambda *_: self.forget())
+
+    def ask(self):
+        for name in "Stage", "Tiling", "Scratchpad":
+            self.bus.call("org.kde.kglobalaccel", "/component/kwin", "org.kde.kglobalaccel.Component", "invokeShortcut",
+                          GLib.Variant("(s)", ("lmux Status " + name,)), None, Gio.DBusCallFlags.NONE, -1, None, None)
+
+    def forget(self):  # KWin has gone, and the modes with it
+        self.now = {}
+        for kind in list(self.icons):
+            self.icons.pop(kind).remove()
+
+    def called(self, _bus, _sender, _path, _interface, method, args, call):
+        call.return_value(None)
+        if method == "Say":
+            self.say(*args.unpack(), 4)
+        else:
+            self.report(*args.unpack())
+
+    def report(self, kind, text, asked):
+        """asked: a key or a click did it, so it deserves a message."""
+        if kind not in SHAPES:
+            return
+        data, before = json.loads(text), self.now.get(kind)
+        self.now[kind] = data
+        on, name, state = lmux.mode_on(kind, data), *lmux.describe(kind, data)
+        words = f"{name}: {state}"
+        if on and kind in self.icons:
+            self.icons[kind].rename(words)
+        elif on:
+            self.icons[kind] = Icon(kind, words)
+        elif kind in self.icons:
+            self.icons.pop(kind).remove()
+        self.bus.emit_signal(None, "/", lmux.MODES, "Changed", GLib.Variant("(ss)", (kind, text)))
+        if not asked:
+            return
+        if kind == "scratchpad":
+            if data:
+                self.say("In the scratchpad: " + lmux.pad_name(data), "It stays above all other windows. Super+Shift+S takes it out.", 3)
+            else:
+                self.say("Out of the scratchpad" + (": " + lmux.pad_name(before) if before else ""), "A normal window again", 1.5)
+        elif kind == "tiling":
+            self.say(words, "Super+Alt+O turns it off" if on else "Super+Alt+T tiles all apps", 1.5)
+        else:
+            self.say(words, "One app at a time. Super+A turns it off" if on else "Super+A turns it on", 1.5)
+
+    def say(self, title, text, seconds):
+        how = lmux.messages()
+        if how == "big":
+            if self.message:
+                self.message.over()
+            self.message = Message()  # a new one each time: a window that changes its size shows black corners for a moment
+            self.message.say(title, text, seconds)
+        elif how == "small":
+            def sent(bus, result):
+                try:
+                    self.last = bus.call_finish(result)[0]
+                except GLib.Error:
+                    pass
+            # the next one takes this one's place; < and & would be read as markup
+            self.bus.call("org.freedesktop.Notifications", "/org/freedesktop/Notifications", "org.freedesktop.Notifications", "Notify",
+                          GLib.Variant("(susssasa{sv}i)", ("linux-macos-ux", self.last, "preferences-system-windows", title,
+                                                           GLib.markup_escape_text(text), [], {}, -1)),
+                          None, Gio.DBusCallFlags.NONE, -1, None, sent)
+
+
+if __name__ == "__main__":
+    args = sys.argv[1:]
+    if args[:1] == ["--say"] and len(args) in (2, 3):
+        lmux.say(args[1], *args[2:])
+    elif args[:1] == ["--messages"]:
+        if len(args) == 1:
+            print(lmux.messages())
+        elif args[1] in lmux.MESSAGES:
+            lmux.messages(args[1])
+        else:
+            sys.exit(__doc__)
+    elif args:
+        sys.exit(__doc__)
+    else:
+        lock = lmux.only_one("modes")
+        if lock:
+            modes = Modes()
+            Gtk.main()

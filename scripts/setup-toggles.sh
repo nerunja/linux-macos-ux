@@ -8,9 +8,9 @@ mkdir -p "$dir"
 . "$here/scripts/key.sh"
 x=_x11 dock="plank --preferences"
 if plasma; then x="" dock="$here/bin/dock settings"; fi
-entry() { # id, name, command, icon, program that must exist
-  printf '[Desktop Entry]\nType=Application\nName=%s\nExec=%s\nIcon=%s\nTryExec=%s\nCategories=Settings;\n' \
-    "$2" "$3" "$4" "${5:-${3%% *}}" > "$dir/lmux-$1.desktop"
+entry() { # id, name, command, icon, program that must exist, other words to find it by
+  printf '[Desktop Entry]\nType=Application\nName=%s\nExec=%s\nIcon=%s\nTryExec=%s\nKeywords=%s\nCategories=Settings;\n' \
+    "$2" "$3" "$4" "${5:-${3%% *}}" "${6:-}" > "$dir/lmux-$1.desktop"
 }
 entry dock "Dock: on or off" "$here/bin/dock toggle" user-desktop
 entry mac-look "Mac look: on or off" "$here/bin/mac-look toggle" preferences-desktop-theme
@@ -26,6 +26,25 @@ entry colour "Copy a colour from the screen" "$here/bin/capture colour" color-pi
 entry snap "Snap layouts" "$here/bin/snap" preferences-system-windows
 entry zones "Zones: edit the layout" "busctl --user call org.kde.kglobalaccel /component/kwin org.kde.kglobalaccel.Component invokeShortcut s \"Edit Tiles\"" preferences-system-windows busctl
 entry side-zones "Zones: halves and quarters" "busctl --user call org.kde.kglobalaccel /component/kwin org.kde.kglobalaccel.Component invokeShortcut s \"lmux Side Zones\"" preferences-system-windows busctl
+
+action() { # id, name, KWin action, other words
+  entry "$1" "$2" "busctl --user call org.kde.kglobalaccel /component/kwin org.kde.kglobalaccel.Component invokeShortcut s \"lmux $3\"" \
+    preferences-system-windows busctl "$4"
+}
+action do-tile-all "Tiling: all apps" "Set Tile All" "tile;arrange;layout;"
+action do-tile-app "Tiling: only this app" "Set Tile Front App" "tile;arrange;layout;"
+action do-tile-off "Tiling: off" "Tile Off" "tile;untile;float;layout;"
+action do-stage "Stage Manager: on or off" "Stage Manager" "stage;one app;"
+action do-pad "Scratchpad: show or hide" "Scratchpad" "terminal;"
+q="$here/bin/quick-settings"
+entry do-quiet "Do not disturb: on or off" "$q --flip \"Do not disturb\"" notification-disabled "$q" "dnd;quiet;silence;notifications;"
+entry do-night "Night light: on or off" "$q --flip \"Night light\"" weather-clear-night "$q" "warm;blue light;"
+entry do-dark "Mac look: dark colours" "$here/bin/mac-look colours dark" weather-clear-night "" "dark mode;theme;"
+entry do-light "Mac look: light colours" "$here/bin/mac-look colours light" weather-clear "" "light mode;theme;"
+entry do-lock "Lock the screen" "$q --power Lock" system-lock-screen "$q" "lock;"
+entry do-sleep "Sleep" "$q --power Sleep" system-suspend "$q" "suspend;"
+entry do-logout "Log out" "$q --power \"Log out\"" system-log-out "$q" "logout;sign out;restart;reboot;shut down;power off;"
+entry timers "Timers" "$here/bin/timer" alarm-symbolic "" "reminder;alarm;countdown;"
 
 entry set-tiling "Settings: Tiling and Stage Manager" "systemsettings kcm_kwin_scripts$x" preferences-system-windows
 entry set-corners "Settings: Hot corners" "systemsettings kcm_kwinscreenedges$x" preferences-desktop-display

@@ -215,11 +215,27 @@ def real_keys(s):
     assert not os.path.exists(menu), "menu opened after a combination"
     press("Super_L"); assert os.path.exists(menu), "menu did not open on a Super tap"
 
+def listen(s, what):
+    """Start a stand-in program; returns a function that gives all it was told so far."""
+    heard = f"{s.dir}/heard-{what}"; s.start(["/usr/bin/python3", HERE + "/standin.py", what], s.env, stdout=open(heard, "w"))
+    told = lambda: [json.loads(l) for l in open(heard).read().splitlines()]
+    s.until(lambda: ["ready"] in told(), "stand-in " + what); return lambda: [m for m in told() if m != ["ready"]]
+
+def reports(s):
+    """What the scripts tell bin/modes, and which of it a key caused."""
+    told = listen(s, "modes"); last = lambda k: [m[1:] for m in told() if m[0] == k][-1:]; n = lambda: len([m for m in told() if m[-1] is True])
+    s.open("AppA", "a1"); s.open("AppB", "b1"); s.focus("b1"); scope = lambda: last("tiling")[0][0]["scope"]
+    s.key("Tile All"); s.until(lambda: last("tiling") == [[{"scope": "all", "app": "", "front": "appb"}, True]], "tiling report")
+    s.js("workspace.currentDesktop=workspace.desktops[1]"); s.until(lambda: last("tiling")[0][0]["scope"] == "off" and last("tiling")[0][1] is False, "report for the other workspace")
+    s.key("Stage Manager"); s.until(lambda: last("stage") == [[{"on": True}, True]], "stage report")
+    s.js("workspace.currentDesktop=workspace.desktops[0]"); s.until(lambda: last("stage") == [[{"on": False}, False]] and scope() == "all", "reports at home"); assert n() == 2, told()
+    s.key("Set Tile All"); assert scope() == "all"; s.key("Set Tile Front App"); s.key("Set Tile Front App"); s.until(lambda: scope() == "app" and n() == 5, "one app"); s.tiled("b1")
+    s.close("b1"); s.until(lambda: last("tiling")[0][0]["scope"] == "off" and last("tiling")[0][1] is False, "the end of the app"); assert n() == 5, told()
+    k = len(told()); [s.key("Status " + x) for x in ("Stage", "Tiling", "Scratchpad")]; s.until(lambda: len(told()) == k + 3, "answers"); assert told()[-1] == ["scratchpad", None, False], told()
+
 def scratchpad(s):
-    middle = [320, 200, 960, 600]; heard = s.dir + "/heard"; open(heard, "w").close()
-    s.start(["/usr/bin/python3", HERE + "/portal.py"], s.env, stdout=open(heard, "w"))
-    s.until(lambda: "ready" in open(heard).read(), "stand-in portal")
-    said = lambda: [[m[0], m[1].split(":")[0]] for m in map(json.loads, open(heard).read().splitlines()[1:])]
+    middle = [320, 200, 960, 600]; told = listen(s, "modes")
+    said = lambda: [m[1] and m[1]["title"] for m in told() if m[0] == "scratchpad" and m[2]]
     s.open("AppA", "a1"); s.open("AppB", "b1", "max"); s.tiled("a1", "b1")
     hidden = lambda t: s.state()[t]["min"]
     s.press("Super_L", "s"); s.until(lambda: "pad" in s.state(), "scratchpad to start"); time.sleep(.6)
@@ -233,10 +249,9 @@ def scratchpad(s):
     s.focus("b1"); s.do("b1", "w.fullScreen=false")
     s.focus("b1"); s.press("Super_L", "Shift_L", "s"); time.sleep(.3)   # swap b1 in; the terminal becomes a normal window
     assert s.state()["b1"]["g"] == middle, s.state()["b1"]; s.tiled("a1", "pad")
-    s.until(lambda: said()[-1:] == [["b1", "Now in the scratchpad"]], "message about the scratchpad")
+    s.until(lambda: said() == ["b1"], "message about the scratchpad")
     s.press("Super_L", "Shift_L", "s"); s.tiled("a1", "b1", "pad")      # and back out
-    s.until(lambda: said()[-1:] == [["b1", "Out of the scratchpad"]], "message about leaving the scratchpad")
-    assert len(said()) == 2, said()   # Super+S alone says nothing
+    s.until(lambda: said() == ["b1", None], "message about leaving the scratchpad")
     s.key("Tile Off"); s.key("Tile Off"); assert s.state()["b1"]["m"] == 3, s.state()["b1"]
     s.focus("a1"); s.press("Super_L", "Shift_L", "s"); s.close("a1")
     s.js("win('pad').closeWindow()"); s.until(lambda: "pad" not in s.state(), "pad to close")
@@ -359,7 +374,7 @@ SCENARIOS = {"all_apps": (all_apps, {}), "controls": (controls, {}), "app_leave"
     "app_move": (app_move, {}), "app_move_full": (app_move_full, {"otherApps": 1}),
     "settings_change": (settings_change, {}), "real_keys": (real_keys, {}),
     "dock_space": (dock_space, {}), "stage": (stage, {}), "stage_quit": (stage_quit, {}), "stage_tiled": (stage_tiled, {"loginMode": 1}),
-    "stage_settings": (stage_settings, {}), "stage_places": (stage_places, {}), "scratchpad": (scratchpad, {"loginMode": 1}), "workspace_keys": (workspace_keys, {}),
+    "stage_settings": (stage_settings, {}), "stage_places": (stage_places, {}), "scratchpad": (scratchpad, {"loginMode": 1}), "workspace_keys": (workspace_keys, {}), "reports": (reports, {}),
     "login_all": (login_all, {"loginMode": 1, "gap": 20, "neverTile": "never"}),
     "login_per": (login_per, {"loginMode": 2, "workspaceModes": "off,all,app,off"})}
 
