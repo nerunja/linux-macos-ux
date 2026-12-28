@@ -122,7 +122,7 @@ Window {
         property var stages: ({})  // workspace id -> { on, current, recent }
         property var ours: ({})    // ids of windows we minimised
         property var moved: ({})   // id -> { before, after } for windows moved clear of the strip
-        property var watched: ({})
+        property var watched: ({}) // id -> window
         property bool busy: false
         property bool renewing: false
 
@@ -285,7 +285,7 @@ Window {
         function watch(w) {
             const id = idOf(w);
             if (watched[id] || !w.normalWindow) return;
-            watched[id] = true;
+            watched[id] = w;
             w.minimizedChanged.connect(() => root.minimizedChanged(w));
             w.desktopsChanged.connect(() => later.restart());
             w.fullScreenChanged.connect(() => later.restart());
@@ -362,14 +362,15 @@ Window {
             Workspace.windows.forEach(watch);
             later.restart();
         }
-        // Leave no window hidden when the script is removed or KWin ends. When KWin ends, its workspace is gone
-        // by the time the script is destroyed, and asking for it then would crash KWin.
+        // Leave no window hidden when the script is removed or KWin ends. KWin's workspace may be gone by then, and even
+        // asking for it would crash KWin: at a normal end when the script is destroyed, and when another window manager
+        // takes over already when aboutToQuit comes. So this uses our own list, in which windows that are gone are null.
         property bool ended: false
         function end() {
             if (ended) return;
             ended = true;
             busy = true;
-            Workspace.desktops.forEach(d => putBack(windowsOn(d)));
+            putBack(Object.keys(watched).map(id => watched[id]).filter(w => w && staged(w)));
         }
         Connections {
             target: Qt.application

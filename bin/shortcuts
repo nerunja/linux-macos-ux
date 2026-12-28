@@ -10,7 +10,8 @@ CONFIG = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
 THEME = CONFIG + "/linux-macos-ux/shortcuts.rasi"
 NAMES = {  # command -> what to call it
     "bin/spotlight": "Search apps and windows", "bin/spotlight --files": "Search files", "bin/shortcuts": "This list",
-    "bin/snap": "Snap layouts", "bin/clipboard": "Clipboard history", "bin/workspace": "Saved workspaces", "bin/quick-settings": "Quick settings and power",
+    "bin/snap": "Snap layouts", "bin/emoji": "Emoji and symbols", "bin/snippets": "Text snippets",
+    "bin/app-rules": "Rules for the current app", "bin/clipboard": "Clipboard history", "bin/workspace": "Saved workspaces", "bin/quick-settings": "Quick settings and power",
     "bin/capture": "Screenshot, copy text or record", "bin/focus-mode toggle": "Focus mode on or off",
     **{f"bin/jump {n}": f"Go to app {n} in the dock" for n in range(1, 10)},
     "xflock4": "Lock screen", "xkill": "Force-close a window by clicking it", "xfrun4": "Run a command",
@@ -24,7 +25,7 @@ NAMES = {  # command -> what to call it
     "exo-open --launch TerminalEmulator": "Terminal", "exo-open --launch MailReader": "Mail",
 }
 KEYS = {"Primary": "Ctrl", "Meta": "Super", "PgUp": "Page Up", "PgDown": "Page Down",
-        "Page_Up": "Page Up", "Page_Down": "Page Down", "space": "Space"}
+        "Page_Up": "Page Up", "Page_Down": "Page Down", "space": "Space", "period": "."}
 WORDS = {  # KWin's wording -> plainer wording
     "Toggle Grid View": "Show all workspaces", "Peek at Desktop": "Show the desktop",
     "Toggle Tiles Editor": "Edit zones (drop windows with Shift held)",

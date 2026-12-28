@@ -11,17 +11,6 @@ import lmux  # noqa: E402
 from gi.repository import Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
 
 NAME = "org.lmux.Snap"
-T = 100 / 3
-LAYOUTS = [
-    ("Halves", [(0, 0, 50, 100), (50, 0, 50, 100)]),
-    ("Wide left", [(0, 0, 2 * T, 100), (2 * T, 0, T, 100)]),
-    ("Wide right", [(0, 0, T, 100), (T, 0, 2 * T, 100)]),
-    ("Thirds", [(0, 0, T, 100), (T, 0, T, 100), (2 * T, 0, T, 100)]),
-    ("Wide middle", [(0, 0, 25, 100), (25, 0, 50, 100), (75, 0, 25, 100)]),
-    ("Half and two", [(0, 0, 50, 100), (50, 0, 50, 50), (50, 50, 50, 50)]),
-    ("Two and half", [(0, 0, 50, 50), (0, 50, 50, 50), (50, 0, 50, 100)]),
-    ("Quarters", [(0, 0, 50, 50), (50, 0, 50, 50), (0, 50, 50, 50), (50, 50, 50, 50)]),
-]
 CSS = b"""
 .lmux button.zone { border-radius: 5px; padding: 0; background: #55555e; font-size: 16px; }
 .lmux button.zone:hover, .lmux button.zone:focus { background: #0a84ff; outline: none; }
@@ -53,9 +42,7 @@ def own_layouts():
 
 
 def layouts(state):
-    out = LAYOUTS
-    if state["area"]["height"] > state["area"]["width"]:  # an upright screen: turn them
-        out = [(n, [(y, x, h, w) for x, y, w, h in zs]) for n, zs in out]
+    out = [(l["name"], l["zones"]) for l in state["layouts"]]
     mine, bad = own_layouts()
     if bad:
         lmux.notify("Snap layouts", "Not understood in snap-layouts: " + bad[0], "dialog-warning")

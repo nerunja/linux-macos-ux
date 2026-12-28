@@ -9,14 +9,16 @@ Built and used on Ubuntu 26.04 with Xfce 4.20 and KWin 6.6, on one screen.
 | [Tiling](#tiling), all apps or only the current one | Super+Alt+T, Super+Alt+C |
 | [Stage Manager](#stage-manager) | Super+A |
 | [Scratchpad and workspace keys](#scratchpad-workspace-keys-and-shortcut-list) | Super+S, Super+1 to 4 |
-| [Search](#search) for apps, or for files | Super+Space, Super+Shift+Space |
-| [Clipboard history](#clipboard-history) | Super+V |
-| [Snap layouts](#snap-layouts) | Super+Z, or drag a window with Shift held |
+| [Search](#search) for apps, sums and conversions, or for files | Super+Space, Super+Shift+Space |
+| [Clipboard history](#clipboard-history) and [snippets](#snippets-and-emoji) | Super+V, Super+Shift+V |
+| [Emoji and symbols](#snippets-and-emoji) | Super+. |
+| [Snap layouts](#snap-layouts) | Super+Z, or drag a window to the top edge, or with Shift held |
+| [App rules](#app-rules) | Super+Shift+R |
 | [Saved workspaces](#saved-workspaces) | Super+O |
 | [Go to an app](#go-to-an-app) | Super+Alt+1 to 9 |
 | [Quick settings and power](#quick-settings-and-focus-mode) | Super+Esc |
 | [Focus mode](#quick-settings-and-focus-mode) | Super+Shift+F |
-| [Screenshots, text and recording](#screenshots-text-and-recording) | Super+Print |
+| [Screenshots, text, colours and recording](#screenshots-text-and-recording) | Super+Print |
 | [Quick Look](#quick-look) | Space in the file manager |
 | [Dock and Mac look](#dock-and-mac-look) | Super+Space, then the gear or Alt+S |
 | [Settings](#settings) | Super+Space, then the gear or Alt+S |
@@ -35,6 +37,8 @@ scripts/setup-search.sh        # Super+Space and Super+K
 tiling/install.sh
 desk/install.sh
 stage/install.sh
+snapbar/install.sh
+answers/install.sh             # sums in the search; also needs gcc, libglib2.0-dev and libcairo2-dev
 scripts/setup-extras.sh        # the other keys, clipboard history, Quick Look, and entries in the app search
 bin/wm-switch kwin             # use KWin now and remember the choice
 xfconf-query -c xfce4-session -p /sessions/Failsafe/Client0_Command -n -a -t string -s "$PWD/bin/start-wm"
@@ -129,6 +133,10 @@ terminal is picked up again; any other window stays on all workspaces and above 
 | Alt+Enter | In files: show the file in its folder |
 | Ctrl+Space | In files: Quick Look |
 
+A sum or a conversion typed in the app search is answered in the list, and Enter copies the answer: `18% of 2450`,
+`200 + 10%`, `sqrt(2)`, `5 miles in km`, `72 f to c`, `255 in hex`, `5 lakh * 3`. There are no currencies, as rates would
+need the internet. After an update of rofi the answers stop until `answers/install.sh` is run again.
+
 Files never appear among the apps. File search reads your home folder each time, so new files show at once. It skips
 hidden files and whatever is listed in `~/.config/linux-macos-ux/search-exclude`. To forget recent items, delete
 `~/.cache/rofi3.druncache` (apps) or `~/.cache/linux-macos-ux/recent-files`.
@@ -140,6 +148,21 @@ one. The last rows pause recording and clear the list.
 
 The history is kept in memory and is gone after you log out. Copies that a password manager marks as secret are left
 out; KeePassXC marks them, but browser extensions usually cannot, so pause recording or remove those yourself.
+
+## Snippets and emoji
+
+Super+Shift+V lists saved pieces of text; Enter pastes one. To add one, copy the text and choose "Save the copied text as a
+snippet". Each is a text file in `~/.config/linux-macos-ux/snippets`, where `{date}` and `{time}` stand for today's date and
+the time. They are not encrypted, so do not keep passwords there.
+
+Super+. finds an emoji or symbol by name, such as `rupee`, `arrow` or `smile`, and inserts it. Recent ones come first. Both
+paste through the clipboard, so the text replaces what you copied last; Super+V still has that.
+
+## App rules
+
+Super+Shift+R sets how the app in front opens from now on: on which workspace, always at its present size and place, and
+tiled or never tiled. A fixed place also means never tiled. When an app opens on another workspace, you are taken there.
+"All apps with rules" removes them. The rules are KWin's own, so the settings show them too, under Window rules.
 
 ## Snap layouts
 
@@ -153,6 +176,10 @@ percent of the screen:
 ```
 Reading: 0 0 70 100, 70 0 30 100
 ```
+
+Drag a window to the middle of the top edge and the eight layouts appear there: drop it on a place. Letting go at the very
+edge maximizes it, as before. `snapbar/` does this; to turn it off, untick "Snap layouts at the top edge" on the settings
+page with Dwindle Tiling.
 
 You can also drag a window with Shift held and drop it on a side of the screen. Near the top corner it takes the top
 quarter, near the bottom corner the bottom quarter, and in between the whole side; the place lights up before you let go.
@@ -194,6 +221,7 @@ Super+Print offers:
 
 - an area or the whole screen, to draw on (arrow, box, pen, text, blur), copy or save
 - the text in an area, copied to the clipboard; it reads English
+- the colour of a point, copied as for example `#0a84ff`; a lens helps to hit it
 - a recording of an area or the screen, without sound; Super+Print again stops it
 - an area or the whole screen after a delay, so you can first open a menu that should be in the picture
 
@@ -219,38 +247,24 @@ bin/dock on                      # or off, toggle, status
 bin/dock autohide smart          # hide when any window needs the space; or app (only the current app), on (always), off (never)
 bin/dock place left center       # bottom|top with left|center|right, left|right with top|center|bottom
 bin/mac-look on                  # or on dark, off, toggle, status
+bin/mac-look auto on 07:00 19:00 # light from the first time, dark from the second; or auto off
 ```
 
-The gear in the search window has all of this too, except `on dark`.
+The gear in the search window has all of this too.
 
 The dock replaces the bottom Xfce panel; `off` brings the panel back. `mac-look on` records the current theme, icons
 and window buttons, and `off` restores them. Snap apps and apps that draw their own style may not follow the theme.
 
 ## Undo
 
-To go back for now, run `bin/wm-switch xfwm4`; `bin/wm-switch kwin` returns. To remove everything, turn Stage Manager
-and tiling off so windows return to their places, then run this from the repo folder:
+To go back for now, run `bin/wm-switch xfwm4`; `bin/wm-switch kwin` returns.
 
-```bash
-bin/focus-mode off
-bin/mac-look off
-bin/dock off
-bin/wm-switch xfwm4
-xfconf-query -c xfce4-session -p /sessions/Failsafe/Client0_Command -n -a -t string -s xfwm4 -t string -s --replace
-for k in '<Super>space' '<Shift><Super>space' '<Super>k' '<Super>z' '<Super>v' '<Super>o' '<Super>Escape' '<Super>Print' \
-         '<Shift><Super>f' '<Alt><Super>'{1..9}; do
-  xfconf-query -c xfce4-keyboard-shortcuts -p "/commands/custom/$k" -r
-done
-rm -r ~/.local/share/kwin/scripts/lmux-{tiling,desk,stage}
-rm ~/.local/share/applications/lmux-*.desktop ~/.local/share/kglobalaccel/lmux-*.desktop
-rm ~/.config/autostart/lmux-clipboard.desktop
-```
+To remove everything, run `scripts/undo.sh`. It says what it will do and asks first. It turns everything off, goes back to
+xfwm4, and takes away the keys, search entries, KWin scripts, app rules, clipboard recorder and Quick Look. If it asks you to
+close Thunar, do so and run it again. It keeps the packages, the WhiteSur files, KWin's own settings, and your snippets and
+layouts in `~/.config/linux-macos-ux`. If tiling is on, windows stay where it put them.
 
-Remove Quick Look in Thunar under Edit > Configure custom actions. The clipboard recorder stops when you log out.
-
-These steps have not been run together from start to finish. They leave the packages, the WhiteSur files, KWin's own
-settings and `~/.config/linux-macos-ux` in place; xfwm4 uses none of them. The settings saved by `scripts/backup.sh` are
-in `~/.local/share/linux-macos-ux/backups/`.
+The settings saved by `scripts/backup.sh` are in `~/.local/share/linux-macos-ux/backups/`.
 
 ## Layout
 
@@ -260,12 +274,14 @@ in `~/.local/share/linux-macos-ux/backups/`.
 | `lib/` | Code shared by the Python commands |
 | `scripts/` | Setup, run once or after a change |
 | `config/` | Search window styles and the default list of folders to skip |
-| `tiling/`, `desk/`, `stage/` | KWin scripts: tiling; scratchpad and workspace keys; Stage Manager |
+| `tiling/`, `desk/`, `stage/`, `snapbar/` | KWin scripts: tiling and snapping; scratchpad and workspace keys; Stage Manager; layouts at the top edge |
+| `answers/` | rofi add-on for sums and conversions |
 
 ## Tests
 
 ```bash
 node --test tiling/tests/logic.test.js stage/tests/logic.test.js
+python3 tiling/tests/test_answer.py  # sums and conversions
 python3 tiling/tests/live.py         # everything, in real KWin on private virtual displays; needs Xvfb and GTK 3
 python3 tiling/tests/live.py stage   # only the named scenarios
 python3 tiling/tests/extras.py       # clipboard, snap layouts, saved workspaces, app keys, panels, capture and Quick Look

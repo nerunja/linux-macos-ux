@@ -1,0 +1,12 @@
+{
+  "KPackageStructure": "KWin/Script",
+  "KPlugin": {
+    "Id": "lmux-snapbar",
+    "Name": "Snap layouts at the top edge",
+    "Description": "Shows the snap layouts while a window is dragged to the top. Needs Dwindle Tiling, which places the window",
+    "Icon": "preferences-system-windows",
+    "License": "MIT",
+    "Version": "0.1"
+  },
+  "X-Plasma-API": "declarativescript"
+}

@@ -5,6 +5,7 @@
   capture area       select an area, then draw on it, copy it or save it
   capture screen     the same with the whole screen
   capture text       select an area and copy the text in it
+  capture colour     click a point and copy its colour, such as #0a84ff
   capture record [area|screen]
   capture stop
 
@@ -185,6 +186,64 @@ class Select(Gtk.Window):
             Gtk.main_quit()
 
 
+class Colour(Select):
+    """The whole screen, frozen, with a lens at the pointer. A click takes the colour under it."""
+    ZOOM, ACROSS = 14, 11  # size of a magnified point; points in the lens, an odd number
+
+    def drag(self, _, e):
+        for p in (self.a, (e.x, e.y)):
+            if p:
+                self.queue_draw_area(int(p[0]) - 220, int(p[1]) - 260, 440, 520)
+        self.a = e.x, e.y
+
+    def up(self, *_):
+        pass
+
+    def down(self, _, e):
+        if e.button == 1:
+            self.result = self.colour(int(e.x), int(e.y))
+        Gtk.main_quit()
+
+    def colour(self, x, y):
+        p = self.picture
+        at = min(max(y, 0), p.get_height() - 1) * p.get_rowstride() + min(max(x, 0), p.get_width() - 1) * p.get_n_channels()
+        return "#%02x%02x%02x" % tuple(p.read_pixel_bytes().get_data()[at:at + 3])
+
+    def paint(self, _, cr):
+        Gdk.cairo_set_source_pixbuf(cr, self.picture, 0, 0)
+        cr.paint()
+        if not self.a:
+            return
+        x, y = map(int, self.a)
+        size = self.ZOOM * self.ACROSS
+        left = x + 24 if x + 24 + size < self.picture.get_width() else x - 24 - size
+        top = y + 24 if y + 58 + size < self.picture.get_height() else y - 58 - size
+        cr.rectangle(left - 2, top - 2, size + 4, size + 34)
+        cr.set_source_rgb(.15, .15, .17)
+        cr.fill()
+        half = self.ACROSS // 2
+        cr.save()
+        cr.rectangle(left, top, size, size)
+        cr.clip()
+        cr.translate(left - (x - half) * self.ZOOM, top - (y - half) * self.ZOOM)
+        cr.scale(self.ZOOM, self.ZOOM)
+        Gdk.cairo_set_source_pixbuf(cr, self.picture, 0, 0)
+        cr.get_source().set_filter(3)  # nearest: squares, not a blur
+        cr.paint()
+        cr.restore()
+        cr.rectangle(left + half * self.ZOOM, top + half * self.ZOOM, self.ZOOM, self.ZOOM)
+        cr.set_source_rgb(0, 0, 0)
+        cr.set_line_width(4)
+        cr.stroke_preserve()
+        cr.set_source_rgb(1, 1, 1)
+        cr.set_line_width(2)
+        cr.stroke()
+        cr.select_font_face("Noto Sans", 0, 1)
+        cr.set_font_size(16)
+        cr.move_to(left + 8, top + size + 21)
+        cr.show_text(self.colour(x, y))
+
+
 def take(w, close_menus, cursor=None):
     """Give a window all mouse and keyboard input. An open menu holds on to them; close_menus presses Esc until it lets go."""
     seat = w.get_display().get_default_seat()
@@ -208,8 +267,8 @@ def close_menus():
     w.destroy()
 
 
-def select(picture, delayed=False):
-    w = Select(picture)
+def select(picture, delayed=False, kind=Select):
+    w = kind(picture)
     w.show_all()
     seat = take(w, delayed, Gdk.Cursor.new_from_name(w.get_display(), "crosshair"))
     if not seat:
@@ -454,7 +513,7 @@ def main(args):
     wait = 0
     if "--delay" in args:
         i = args.index("--delay")
-        given = args[i + 1] if len(args) > i + 1 and args[i + 1] not in ("area", "screen", "text", "record") else None
+        given = args[i + 1] if len(args) > i + 1 and args[i + 1] not in ("area", "screen", "text", "colour", "record") else None
         wait = delay() if given is None else seconds(given)
         if not wait:
             sys.exit(f"--delay takes a whole number from 1 to {LONGEST}")
@@ -468,7 +527,8 @@ def main(args):
         if recording():
             return stop()
         now = [("Select an area", "applets-screenshooter", "area"), ("Whole screen", "video-display", "screen"),
-               ("Copy text from an area", "edit-copy", "text"), ("Record an area", "media-record", "record area"),
+               ("Copy text from an area", "edit-copy", "text"),
+               ("Copy a colour", "color-picker", "colour"), ("Record an area", "media-record", "record area"),
                ("Record the whole screen", "media-record", "record screen")]
         n = 0
         while True:
@@ -490,7 +550,7 @@ def main(args):
         time.sleep(.25)  # let the menu disappear from the picture
     if what == "stop":
         stop()
-    elif what in ("area", "screen", "text", "record", "record area", "record screen"):
+    elif what in ("area", "screen", "text", "colour", "record", "record area", "record screen"):
         if what.startswith("record") and recording():
             return lmux.notify("Already recording", "Press Super+Print to stop.")
         filming = what.startswith("record")
@@ -505,9 +565,12 @@ def main(args):
             if wait and not filming:
                 close_menus()  # so that the editor gets the keyboard
         else:
-            box = select(picture, delayed=wait and not filming)
+            box = select(picture, delayed=wait and not filming, kind=Colour if what == "colour" else Select)
         if not box:
             return
+        if what == "colour":
+            lmux.copy_text(box)
+            return lmux.notify("Colour copied", box, "color-picker")
         if filming:  # choose the area first, then wait
             if wait and not count_down(wait):
                 return

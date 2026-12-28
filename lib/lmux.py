@@ -191,6 +191,19 @@ def press(*keys):
             time.sleep(.02)
 
 
+def copy_text(text):
+    # xclip stays behind to hand the text out, so it must not hold our output open
+    subprocess.run(["xclip", "-selection", "clipboard"], input=text.encode("utf-8", "replace"), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def paste():
+    """Paste into the window in front, once a menu has closed."""
+    time.sleep(.25)  # let the window get the focus back
+    w = screen().get_active_window()
+    terminal = w and any(c.lower() in TERMINALS for c in classes(w))
+    press(*(["Control_L", "Shift_L", "v"] if terminal else ["Control_L", "v"]))
+
+
 def kwin_action(name):
     """Run one of KWin's registered actions."""
     run("busctl", "--user", "call", "org.kde.kglobalaccel", "/component/kwin", "org.kde.kglobalaccel.Component",

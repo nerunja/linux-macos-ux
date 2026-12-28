@@ -69,6 +69,53 @@ function zoneRect(zone, area, gap) {
     return { x: area.x + gap + x1, y: area.y + gap + y1, width: x2 - x1 - gap, height: y2 - y1 - gap };
 }
 
+var third = 100 / 3;
+var LAYOUTS = [
+    { name: "Halves", zones: [[0, 0, 50, 100], [50, 0, 50, 100]] },
+    { name: "Wide left", zones: [[0, 0, 2 * third, 100], [2 * third, 0, third, 100]] },
+    { name: "Wide right", zones: [[0, 0, third, 100], [third, 0, 2 * third, 100]] },
+    { name: "Thirds", zones: [[0, 0, third, 100], [third, 0, third, 100], [2 * third, 0, third, 100]] },
+    { name: "Wide middle", zones: [[0, 0, 25, 100], [25, 0, 50, 100], [75, 0, 25, 100]] },
+    { name: "Half and two", zones: [[0, 0, 50, 100], [50, 0, 50, 50], [50, 50, 50, 50]] },
+    { name: "Two and half", zones: [[0, 0, 50, 50], [0, 50, 50, 50], [50, 0, 50, 100]] },
+    { name: "Quarters", zones: [[0, 0, 50, 50], [50, 0, 50, 50], [0, 50, 50, 50], [50, 50, 50, 50]] }
+];
+
+// The layouts for a screen; an upright one gets them turned.
+function layoutsFor(area) {
+    if (area.height <= area.width) return LAYOUTS;
+    return LAYOUTS.map(function (l) {
+        return { name: l.name, zones: l.zones.map(function (z) { return [z[1], z[0], z[3], z[2]]; }) };
+    });
+}
+
+// The bar of layouts that snapbar/ shows at the top edge during a drag: its place, and each cell's place and zone.
+function snapBar(area) {
+    var list = layoutsFor(area), pad = 14, space = 14;
+    var w = Math.floor(Math.min(area.width * 0.05, (area.width * 0.9 - 2 * pad) / list.length - space));
+    var h = Math.round(Math.max(w * 0.6, Math.min(w * 1.4, w * area.height / area.width)));
+    var width = 2 * pad + list.length * w + (list.length - 1) * space;
+    var bar = { x: Math.round(area.x + (area.width - width) / 2), y: area.y, width: width, height: h + pad + 26, cells: [] };
+    list.forEach(function (l, i) {
+        var x = bar.x + pad + i * (w + space), y = bar.y + 26;
+        l.zones.forEach(function (z) {
+            bar.cells.push({ x: x + Math.round(z[0] * w / 100), y: y + Math.round(z[1] * h / 100),
+                width: Math.round(z[2] * w / 100) - 3, height: Math.round(z[3] * h / 100) - 3, zone: z });
+        });
+    });
+    return bar;
+}
+
+function inside(p, r, margin) {
+    return p.x >= r.x - margin && p.x < r.x + r.width + margin && p.y >= r.y - margin && p.y < r.y + r.height + margin;
+}
+
+// Index of the cell under a point, or -1.
+function cellAt(bar, p) {
+    for (var i = 0; i < bar.cells.length; i++) if (inside(p, bar.cells[i], 1)) return i;
+    return -1;
+}
+
 // `before` was resized to `after`: where `other` goes so that shared edges stay together.
 function followEdges(before, after, other, gap) {
     function side(from, to, a, size) { // one direction; a: start of each rect, size: its length
@@ -89,5 +136,6 @@ function clampRatio(r) { return Math.min(0.8, Math.max(0.2, Math.round(r * 100) 
 
 if (typeof module !== "undefined") {
     module.exports = { dwindle: dwindle, parseList: parseList, initialScope: initialScope,
-        pickUnused: pickUnused, neighbour: neighbour, zoneRect: zoneRect, followEdges: followEdges, clampRatio: clampRatio };
+        pickUnused: pickUnused, neighbour: neighbour, zoneRect: zoneRect, followEdges: followEdges,
+        layoutsFor: layoutsFor, snapBar: snapBar, inside: inside, cellAt: cellAt, clampRatio: clampRatio };
 }

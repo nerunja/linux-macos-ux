@@ -9,6 +9,8 @@ rofi lists apps by its launch counts. After each launch this rewrites those
 counts so that their order is simply most recent first.
 """
 import os
+import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -23,6 +25,7 @@ APPS = CACHE + "/rofi3.druncache"
 FILES = CACHE + "/linux-macos-ux/recent-files"
 EXCLUDE = CONFIG + "/search-exclude"
 KEEP = 25
+ADDONS = (os.environ.get("XDG_DATA_HOME") or HOME + "/.local/share") + "/linux-macos-ux/rofi"
 GEAR_ICON = f'icon-settings {{ filename: "{Path(__file__).resolve().parent.parent}/config/rofi/gear.svg"; }}'
 OPEN_FOLDER, SWITCH, LOOK, GEAR = 10, 11, 12, 18  # rofi's exit codes for custom keys 1, 2, 3 and 9
 
@@ -66,6 +69,18 @@ def replace(path, text):
     os.replace(path + ".new", path)
 
 
+def answers():
+    """rofi options for the row that answers sums, if answers/install.sh built it for this rofi."""
+    try:
+        s = os.stat(shutil.which("rofi"))
+        with open(ADDONS + "/built-for", encoding="utf-8") as f:
+            if f.read().split() == [str(s.st_size), str(int(s.st_mtime))]:
+                return ["-plugin-path", ADDONS, "-combi-modes", "drun,window,answers"]
+    except (OSError, TypeError):
+        pass
+    return []
+
+
 def apps():
     """Show apps and windows. Returns the view to go on to, if any."""
     before, was = read(), stamp()
@@ -76,7 +91,9 @@ def apps():
                               "-theme-str", "inputbar { children: [ entry, textbox-hint, icon-settings ]; }",
                               "-theme-str", 'icon-settings { action: "kb-screenshot"; }', "-theme-str", GEAR_ICON,
                               "-kb-element-next", "", "-kb-mode-next", "Tab", "-on-mode-changed", f"touch {tmp}/files",
-                              "-kb-screenshot", "Alt+s"], env={**os.environ, "ROFI_PNG_OUTPUT": tmp + "/settings"})
+                              "-kb-screenshot", "Alt+s", *answers()],
+                             env={**os.environ, "ROFI_PNG_OUTPUT": tmp + "/settings",
+                                  "LMUX_ANSWER": str(Path(__file__).resolve().parent.parent / "lib/answer.py")})
         while p.poll() is None:
             asked = os.listdir(tmp)
             if asked:
@@ -236,6 +253,23 @@ def settings():
         ends = SIDES.get(side, SIDES["bottom"]).split()
         return side, ends[{"start": 0, "end": 2}.get(get("alignment"), 1)]
 
+    def colours():
+        auto = command("mac-look", "auto", "status")
+        now = "auto" if auto != "off" else command("mac-look", "colour")
+        times = "07:00 19:00" if auto == "off" else auto
+        value = choose("Colours", [("Light", "light"), ("Dark", "dark"), ("Light from {}, dark from {}".format(*times.split()), "auto"), ("Set the two times", "times")], now)
+        if value == "times":
+            got = lmux.menu([], f"Now {times}", "Two times, such as 07:00 19:00", lines=1, custom=True)
+            value = got and re.fullmatch(r"\s*(\d?\d:\d\d)\s+(?:to\s+)?(\d?\d:\d\d)\s*", got[0])
+            if not value:
+                return got and lmux.notify("Times not changed", "Type two times, such as 07:00 19:00.")
+            times, value = " ".join(t.zfill(5) for t in value.groups()), "auto"
+        if value == "auto":
+            command("mac-look", "auto", "on", *times.split())
+        elif value:
+            command("mac-look", "auto", "off")
+            command("mac-look", "on", value)
+
     while True:
         rows = []  # text, icon, what it does, whether to come back here
         if lmux.GLib.find_program_in_path("plank"):
@@ -248,7 +282,11 @@ def settings():
                          ("Dock: icon size, zoom and more", "user-desktop", lambda: lmux.start("plank", "--preferences"), False)]
         look = command("mac-look", "status")
         rows.append((f"Mac look: {look}", "preferences-desktop-theme", lambda: command("mac-look", "toggle"), True))
-        for name in "quick-settings", "set-tiling", "set-corners", "set-workspaces", "set-effects", "set-rules", "side-zones", "zones", "set-search", "shortcuts":
+        if look == "on":
+            auto = command("mac-look", "auto", "status")
+            colour = command("mac-look", "colour")
+            rows.append(("Colours: " + (colour if auto == "off" else "light from {}, dark from {}".format(*auto.split())), "weather-clear-night", colours, True))
+        for name in "quick-settings", "app-rules", "set-tiling", "set-corners", "set-workspaces", "set-effects", "set-rules", "side-zones", "zones", "set-search", "shortcuts":
             info = lmux.app("lmux-" + name)
             if info:
                 rows.append((info.get_name().removeprefix("Settings: "), info.get_icon().to_string(), lambda info=info: lmux.launch(info), False))

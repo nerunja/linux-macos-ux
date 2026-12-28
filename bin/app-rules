@@ -1,0 +1,162 @@
+#!/usr/bin/python3
+"""How the current app opens: on which workspace, at which size and place, and whether it is tiled.
+
+  app-rules               for the app in front
+  app-rules --remove-all  drop every rule made here
+
+The first two are kept as KWin window rules, also shown under Window rules in the settings; the last in the tiling settings.
+"""
+import configparser
+import os
+import sys
+import uuid
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"))
+import lmux  # noqa: E402
+
+BASE = os.environ.get("XDG_CONFIG_HOME") or lmux.HOME + "/.config"
+FILE = BASE + "/kwinrulesrc"
+MARK = "lmux: "  # in front of the description of rules made here
+FIRST = "3"      # KWin's "apply initially": the window can be moved afterwards
+NEVER = "plank,xfce4-panel,xfdesktop,rofi,systemsettings"  # as in tiling/package/contents/config/main.xml
+
+
+def load():
+    c = configparser.RawConfigParser(delimiters=("=",), strict=False, interpolation=None)
+    c.optionxform = str
+    c.read(FILE, encoding="utf-8")
+    return c
+
+
+def listed(c):
+    return [r for r in c.get("General", "rules", fallback="").split(",") if r]
+
+
+def store(c, rules):
+    if not c.has_section("General"):
+        c.add_section("General")
+    c.set("General", "count", str(len(rules)))
+    c.set("General", "rules", ",".join(rules))
+    with open(FILE + ".new", "w", encoding="utf-8") as f:
+        c.write(f, space_around_delimiters=False)
+    os.replace(FILE + ".new", FILE)
+    reload()
+
+
+def reload():
+    lmux.run("busctl", "--user", "call", "org.kde.KWin", "/KWin", "org.kde.KWin", "reconfigure")
+
+
+def group(name):
+    return str(uuid.uuid5(uuid.NAMESPACE_DNS, "lmux." + name))
+
+
+def change(app, title, values):
+    """Set or, with None, drop parts of an app's rule."""
+    c, g = load(), group(app)
+    if not c.has_section(g):
+        c.add_section(g)
+        for k, v in {"Description": MARK + title, "wmclass": app, "wmclassmatch": "1", "wmclasscomplete": "false", "types": "1"}.items():
+            c.set(g, k, v)
+    for k, v in values.items():
+        if v is None:
+            c.remove_option(g, k)
+        else:
+            c.set(g, k, v)
+    rules = [r for r in listed(c) if r != g]
+    if any(k.endswith("rule") for k in c.options(g)):
+        rules.append(g)
+    else:
+        c.remove_section(g)
+    store(c, rules)
+
+
+def rule(app):
+    c = load()
+    return dict(c.items(group(app))) if c.has_section(group(app)) else {}
+
+
+def never():
+    text = lmux.run("kreadconfig6", "--file", "kwinrc", "--group", "Script-lmux-tiling", "--key", "neverTile", "--default", NEVER)
+    return [a.strip() for a in text.split(",") if a.strip()]
+
+
+def tile(app, on):
+    apps = [a for a in never() if a.lower() != app.lower()] + ([] if on else [app.lower()])
+    lmux.run("kwriteconfig6", "--file", "kwinrc", "--group", "Script-lmux-tiling", "--key", "neverTile", ",".join(apps))
+    reload()
+
+
+def spaces():
+    """KWin's workspace ids, in order."""
+    count = int(lmux.run("kreadconfig6", "--file", "kwinrc", "--group", "Desktops", "--key", "Number", "--default", "1") or 1)
+    return [lmux.run("kreadconfig6", "--file", "kwinrc", "--group", "Desktops", "--key", f"Id_{i}") for i in range(1, count + 1)]
+
+
+def forget(app):
+    change(app, "", dict.fromkeys([k for k in rule(app) if k.startswith(("desktops", "size", "position"))]))
+
+
+def remove_all():
+    c = load()
+    mine = [s for s in c.sections() if c.get(s, "Description", fallback="").startswith(MARK)]
+    for s in mine:
+        c.remove_section(s)
+    if mine:
+        store(c, [r for r in listed(c) if r not in mine])
+
+
+def choose_space(app, title):
+    ids, now = spaces(), rule(app).get("desktops")
+    got = lmux.menu([("Wherever I am", "")] + [(f"Workspace {i}", "") for i in range(1, len(ids) + 1)], "Esc: back", f"{title} opens on",
+                    selected=ids.index(now) + 1 if now in ids else 0)
+    if got:
+        there = ids[got[0] - 1] if got[0] else None
+        change(app, title, {"desktops": there, "desktopsrule": FIRST if there else None})
+
+
+def place(app, title, w):
+    if "sizerule" in rule(app):
+        return change(app, title, dict.fromkeys(("size", "sizerule", "position", "positionrule")))
+    x, y, width, height = w.get_geometry()
+    change(app, title, {"size": f"{width},{height}", "sizerule": FIRST, "position": f"{x},{y}", "positionrule": FIRST})
+    tile(app, False)  # tiling would move it at once
+
+
+def others(app):
+    c = load()
+    found = [(c.get(s, "wmclass"), c.get(s, "Description")[len(MARK):]) for s in c.sections()
+             if c.get(s, "Description", fallback="").startswith(MARK)]
+    got = lmux.menu([(title, "") for _, title in found], "Enter: remove its rules  ·  Esc: back", "Apps with rules")
+    if got:
+        forget(found[got[0]][0])
+
+
+def main():
+    w = lmux.screen().get_active_window()
+    if not w or not lmux.normal(w) or not w.get_class_group_name():
+        w = None
+    at = 0
+    while True:
+        rows = []
+        if w:
+            app = w.get_class_group_name()
+            info = lmux.app_for(lmux.classes(w))
+            title = info.get_name() if info else app
+            r, ids = rule(app), spaces()
+            tiled = app.lower() not in [a.lower() for a in never()]
+            there = r.get("desktops")
+            rows = [(f"{title} opens on: " + (f"workspace {ids.index(there) + 1}" if there in ids else "the workspace I am on"),
+                     "preferences-desktop-workspaces", lambda: choose_space(app, title)),
+                    ("Opens at: " + (f"{r['size'].replace(',', ' × ')}, always the same place" if "size" in r else "its own choice. Enter: always as it is now"),
+                     "preferences-system-windows", lambda: place(app, title, w)),
+                    ("Tiling: " + ("tiled with the others" if tiled else "never tiled"), "view-grid", lambda: tile(app, not tiled))]
+        rows.append(("All apps with rules", "preferences-system", lambda: others(None)))
+        got = lmux.menu([row[:2] for row in rows], "Used the next time it opens" if w else "No app window is in front", "App rules", selected=at)
+        if not got:
+            return
+        at = got[0]
+        rows[at][2]()
+
+
+if __name__ == "__main__":
+    remove_all() if "--remove-all" in sys.argv[1:] else main()

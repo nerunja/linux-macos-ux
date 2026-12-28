@@ -144,6 +144,121 @@ def side_zones(s):
     s.key("Side Zones"); assert s.js("return workspace.tilingForScreen(workspace.activeScreen.name).rootTile.tiles.length") == 6
     mouse(s, "--move", 20, 20); assert not errors(s), errors(s)
 
+def snapbar(s):
+    """Dragging to the top edge shows the layouts; dropping on a cell places the window, elsewhere it does not."""
+    import threading
+    bar = lambda: s.js("return workspace.windowList().filter(function(w){return w.caption==='lmux-snapbar'&&!w.hidden}).length")
+    cells = json.loads(subprocess.run(["node", "-e", "const L=require('./tiling/src/logic.js');console.log(JSON.stringify(L.snapBar({x:0,y:0,width:1600,height:1000})))"], cwd=ROOT, capture_output=True, text=True).stdout)["cells"]
+    mid = lambda c: (c["x"] + c["width"] // 2, c["y"] + c["height"] // 2); g = lambda t="a1": s.state()[t]["g"]
+    s.open("AppA", "a1"); start = g(); assert not bar()
+    def drag(*to): r = g(); mouse(s, "--path", r[0] + r[2] // 2, r[1] + 12, *to)
+    t = threading.Thread(target=drag, args=(800, 2, *mid(cells[1]))); t.start(); time.sleep(1.55); shot(s, "snapbar"); t.join()
+    assert g() == [804, 8, 788, 984], (g(), open(s.log).read()[-1500:]); assert not bar()            # halves, right
+    drag(800, 2, *mid(cells[-1])); assert g() == [804, 504, 788, 488], g()                            # quarters, bottom right
+    drag(800, 2, 800, 500); assert g()[2:] == start[2:] and g()[1] > 300, g()                         # left the bar again
+    r = g(); drag(*mid(cells[1])); assert g()[2:] == r[2:], g()                                       # never touched the edge: no bar, no snap
+    s.open("AppB", "b1"); s.key("Tile All"); s.tiled("a1", "b1"); s.focus("b1"); r = g("b1")
+    mouse(s, "--path", r[0] + r[2] // 2, r[1] + 12, 800, 2, *mid(cells[0])); assert g("b1") == [8, 8, 788, 984], g("b1"); s.tiled("a1")
+    assert not [l for l in open(s.log) if "snapbar" in l and "rror" in l]
+
+def answers(s):
+    """Sums and conversions in the app search."""
+    e = {**s.env, "ROFI_HEADERS": os.environ.get("ROFI_HEADERS", "/usr/include")}; subprocess.run([ROOT + "/answers/install.sh"], env=e, check=True, stdout=subprocess.DEVNULL)
+    keys = {" ": "space", "%": ("Shift_L", "5"), "+": ("Shift_L", "equal"), ".": "period"}
+    def type_(text):
+        for c in text: k = keys.get(c, c); subprocess.run(["/usr/bin/python3", HERE + "/press.py", *([k] if isinstance(k, str) else k)], env=s.env, check=True)
+        time.sleep(.6)
+    p = begin(s, "spotlight", wait=2); type_("18% of 2450"); shot(s, "answer"); s.press("Return"); s.until(lambda: p.poll() is not None, "the end"); assert board(s) == b"441", (board(s), errors(s))
+    p = begin(s, "spotlight", wait=2); type_("5 miles in km"); shot(s, "answer-km"); s.press("Return"); time.sleep(.3); assert board(s) == b"8.04672", board(s)
+    p = begin(s, "spotlight", wait=2); type_("appb"); shot(s, "answer-app"); s.press("Return"); s.until(lambda: titles(s, "AppB"), "an app still opens")
+    open(s.dir + "/data/linux-macos-ux/rofi/built-for", "w").write("1 1"); p = begin(s, "spotlight", wait=2); type_("2+3"); shot(s, "answer-none"); s.press("Escape"); assert not errors(s), errors(s)
+
+def look(s):
+    """Emoji, snippets and a colour from the screen."""
+    out = s.dir + "/typed"; s.start(["/usr/bin/python3", HERE + "/entry.py", "Field", "field", out], s.env); s.until(lambda: "field" in s.state(), "field"); time.sleep(.5)
+    def type_(text):
+        for c in text: subprocess.run(["/usr/bin/python3", HERE + "/press.py", {" ": "space"}.get(c, c)], env=s.env, check=True)
+        time.sleep(.6)
+    begin(s, "emoji", wait=2); shot(s, "emoji"); type_("rupee"); shot(s, "emoji-rupee"); s.press("Return"); time.sleep(.5); assert open(out).read() == "\u20b9", (open(out).read(), errors(s))
+    begin(s, "emoji", wait=2); type_("thumbs up"); s.press("Alt_L", "Return"); assert board(s).decode().startswith("\U0001f44d"), board(s)
+    begin(s, "emoji", wait=2); shot(s, "emoji-recent"); s.press("Down"); s.press("Return"); time.sleep(.5); assert open(out).read() == "\u20b9\u20b9", open(out).read()
+    subprocess.run(["xclip", "-selection", "clipboard"], input=b"On {date}:\nhello", env=s.env)
+    begin(s, "snippets"); s.press("Return"); time.sleep(.5); type_("greeting"); shot(s, "snippet-name"); s.press("Return"); d = s.dir + "/config/linux-macos-ux/snippets"
+    assert open(d + "/greeting.txt").read() == "On {date}:\nhello", os.listdir(d)
+    begin(s, "snippets"); shot(s, "snippets"); s.press("Alt_L", "Return"); time.sleep(.5); assert board(s).decode() == time.strftime("On %Y-%m-%d:\nhello"), board(s)
+    begin(s, "snippets"); s.press("Alt_L", "Delete"); time.sleep(1); s.press("Escape"); assert not os.listdir(d)
+    s.start(["/usr/bin/python3", HERE + "/entry.py", "--menu"], s.env); s.until(lambda: "menu" in s.state(), "menu window"); time.sleep(.5); x, y, w, h = s.state()["menu"]["g"]
+    mouse(s, "--click", x + 100, y + 100); s.press("Escape")
+    begin(s, "capture", "colour", wait=1.5); mouse(s, "--move", 300, 300); mouse(s, "--move", x + 5, y + 80); shot(s, "colour"); mouse(s, "--click", 20, 900); time.sleep(.5)
+    assert board(s) == b"#000000", (board(s), errors(s)); begin(s, "capture", "colour", wait=1.5); mouse(s, "--click", x + 200, y + 200); time.sleep(.5); assert board(s) == b"#f6f5f4", board(s)
+    assert not errors(s), errors(s)
+
+def rules(s):
+    """App rules: workspace, place and tiling, for the next window of the app."""
+    where = lambda t: (s.state()[t]["d"], s.state()[t]["g"])
+    s.open("AppA", "a1"); begin(s, "app-rules"); shot(s, "rules"); s.press("Return"); time.sleep(.5); s.press("Down"); s.press("Down"); s.press("Down"); s.press("Return"); time.sleep(1); shot(s, "rules-set"); s.press("Escape")
+    s.open("AppA", "a2"); assert where("a2")[0] == 2, (where("a2"), open(s.dir + "/config/kwinrulesrc").read(), errors(s))        # workspace 3
+    s.js("workspace.currentDesktop=workspace.desktops[0]"); s.open("AppB", "b1"); assert where("b1")[0] == 0, where("b1")
+    s.do("b1", "w.frameGeometry={x:200,y:150,width:640,height:480}"); s.focus("b1")
+    begin(s, "app-rules"); s.press("Down"); s.press("Return"); time.sleep(1); s.press("Escape"); s.close("b1"); s.key("Tile All"); s.open("AppB", "b2"); time.sleep(.5)
+    assert where("b2") == (0, [200, 150, 640, 480]), (where("b2"), open(s.dir + "/config/kwinrc").read()); s.tiled("a1")
+    begin(s, "app-rules"); s.press("Down"); s.press("Down"); s.press("Return"); time.sleep(1); s.press("Escape"); time.sleep(.5); s.tiled("a1", "b2")
+    text = open(s.dir + "/config/kwinrulesrc").read(); assert text.count("Description=lmux: ") == 2 and "count=2" in text, text
+    open(s.dir + "/config/kwinrulesrc", "w").write(text.replace("count=2", "count=3").replace("rules=", "rules=mine,") + "[mine]\nDescription=Mine\nabove=true\naboverule=2\nwmclass=x\nwmclassmatch=1\n")
+    begin(s, "app-rules"); s.press("Up"); s.press("Return"); time.sleep(.5); s.press("Return"); time.sleep(1); s.press("Escape")   # all apps: remove AppA's
+    text = open(s.dir + "/config/kwinrulesrc").read(); assert text.count("lmux: ") == 1 and "count=2" in text and "[mine]" in text, text
+    s.open("AppA", "a3"); assert where("a3")[0] == 0
+    cmd(s, "app-rules", "--remove-all"); text = open(s.dir + "/config/kwinrulesrc").read(); assert "lmux: " not in text and "rules=mine\n" in text and "Description=Mine" in text, text
+    assert not errors(s), errors(s)
+
+def white_sur(s):
+    for d in "themes/WhiteSur-Light", "themes/WhiteSur-Dark", "icons/WhiteSur-light", "icons/WhiteSur-dark", "aurorae/themes/WhiteSur", "aurorae/themes/WhiteSur-dark": os.makedirs(f"{s.dir}/data/{d}")
+    open(s.dir + "/standins/systemctl", "w").write(f'#!/bin/sh\necho "systemctl $*" >> {s.calls}\n'); os.chmod(s.dir + "/standins/systemctl", 0o755)
+
+def colours(s):
+    """Light by day and dark in the evening."""
+    white_sur(s); now = s.dir + "/now"; open(s.dir + "/standins/date", "w").write(f'#!/bin/sh\n[ "$1" = +%H:%M ] && exec cat {now}\nexec /usr/bin/date "$@"\n'); os.chmod(s.dir + "/standins/date", 0o755)
+    def at(t): open(now, "w").write(t + "\n"); cmd(s, "mac-look", "auto", "now"); return cmd(s, "mac-look", "colour")
+    cmd(s, "mac-look", "on"); open(now, "w").write("12:00\n"); cmd(s, "mac-look", "auto", "on"); assert cmd(s, "mac-look", "auto", "status") == "07:00 19:00"
+    assert [at(t) for t in ("06:59", "07:00", "18:59", "19:00", "23:59", "00:00")] == ["dark", "light", "light", "dark", "dark", "dark"]
+    cmd(s, "mac-look", "auto", "on", "20:00", "04:00"); assert [at(t) for t in ("19:59", "20:00", "03:59", "04:00")] == ["dark", "light", "light", "dark"]
+    unit = s.dir + "/config/systemd/user/lmux-look"; assert "OnCalendar=20:00" in open(unit + ".timer").read()
+    p = subprocess.run(["systemd-analyze", "--user", "verify", unit + ".timer", unit + ".service"], capture_output=True, text=True); assert p.returncode == 0 and "lmux-look" not in p.stderr, p.stderr
+    for bad in ("7", "19:00"), ("25:00", "19:00"), ("07:00", "07:00"): assert "imes" in cmd(s, "mac-look", "auto", "on", *bad, check=False)
+    cmd(s, "mac-look", "off"); assert at("12:00") == "light" and cmd(s, "mac-look", "status") == "off"        # off stays off
+    cmd(s, "mac-look", "on"); begin(s, "spotlight", "--settings", wait=2); s.press("c"); s.press("o"); s.press("l"); s.press("o"); shot(s, "colours"); s.press("Return"); time.sleep(.6); shot(s, "colours-choice"); s.press("Up"); s.press("Return"); time.sleep(2); s.press("Escape")
+    assert cmd(s, "mac-look", "colour") == "dark" and cmd(s, "mac-look", "auto", "status") == "off" and not os.path.exists(unit + ".timer"), errors(s)
+    assert not errors(s), errors(s)
+
+def undo(s):
+    """Everything on, then scripts/undo.sh: xfwm4 runs and nothing of ours is left."""
+    white_sur(s); q = lambda *a: subprocess.run(["xfconf-query", *a], env=s.env, capture_output=True, text=True).stdout.strip()
+    for a in (["-c", "xfwm4", "-p", "/general/workspace_count", "-n", "-t", "int", "-s", "4"], ["-c", "xfce4-panel", "-p", "/panels", "-n", "-a", "-t", "int", "-s", "1", "-t", "int", "-s", "2"],
+              ["-c", "xfce4-keyboard-shortcuts", "-p", "/commands/custom/<Super>e", "-n", "-t", "string", "-s", "mine"],
+              ["-c", "xfce4-session", "-p", "/sessions/Failsafe/Client0_Command", "-n", "-a", "-t", "string", "-s", BIN + "start-wm"]): q(*a)
+    open(s.dir + "/standins/plank", "w").write("#!/bin/sh\n"); os.chmod(s.dir + "/standins/plank", 0o755)
+    open(s.dir + "/standins/pgrep", "w").write("#!/bin/sh\nexit 1\n"); os.chmod(s.dir + "/standins/pgrep", 0o755)      # nothing outside this session counts
+    os.makedirs(s.dir + "/config/Thunar"); os.makedirs(s.dir + "/config/linux-macos-ux/snippets"); open(s.dir + "/config/linux-macos-ux/snippets/mine.txt", "w").write("x")
+    for script in "setup-search", "setup-extras": subprocess.run([f"{ROOT}/scripts/{script}.sh"], env=s.env, check=True, stdout=subprocess.DEVNULL)
+    cmd(s, "mac-look", "on"); cmd(s, "mac-look", "auto", "on"); cmd(s, "dock", "on"); cmd(s, "focus-mode", "on"); assert q("-c", "xfce4-panel", "-p", "/panels").split()[-1] == "1"
+    s.open("AppA", "a1"); begin(s, "app-rules"); s.press("Down"); s.press("Return"); time.sleep(.5); s.press("Escape"); s.until(lambda: os.path.exists(s.dir + "/run/linux-macos-ux/clipboard-watch.lock"), "recorder")
+    pid = open(s.dir + "/run/linux-macos-ux/clipboard-watch.lock").read(); assert os.path.exists("/proc/" + pid)
+    no = subprocess.run([ROOT + "/scripts/undo.sh"], env=s.env, input="no\n", capture_output=True, text=True); assert "Nothing was changed" in no.stdout and no.returncode == 1
+    s.open("AppB", "b1"); s.js("workspace.currentDesktop=workspace.desktops[0]"); s.key("Stage Manager"); time.sleep(1); before = s.state(); assert any(w["min"] for w in before.values())
+    log = open(s.dir + "/undo.log", "w+"); s.kwin, old = None, s.kwin
+    code = subprocess.run([ROOT + "/scripts/undo.sh", "--yes"], env=s.env, stdout=log, stderr=subprocess.STDOUT, timeout=60).returncode; said = open(s.dir + "/undo.log").read()
+    assert code == 0 and "FAIL" not in said, said; assert old.wait(10) == 0, old.returncode
+    wm = subprocess.run(["bash", "-c", "xprop -id $(xprop -root _NET_SUPPORTING_WM_CHECK | grep -o '0x.*') _NET_WM_NAME"], env=s.env, capture_output=True, text=True).stdout; assert "Xfwm4" in wm, wm
+    hidden = subprocess.run("for w in $(xprop -root _NET_CLIENT_LIST | grep -o '0x[0-9a-f]*'); do xprop -id $w _NET_WM_STATE; done", shell=True, env=s.env, capture_output=True, text=True).stdout; assert "HIDDEN" not in hidden, (hidden, before, said)
+    keys = q("-c", "xfce4-keyboard-shortcuts", "-lv"); assert ROOT not in keys and "mine" in keys and "Super_L" in keys, keys
+    assert q("-c", "xfce4-panel", "-p", "/panels").split()[-2:] == ["1", "2"]; assert q("-c", "xfce4-session", "-p", "/sessions/Failsafe/Client0_Command").split()[-2:] == ["xfwm4", "--replace"]
+    time.sleep(.5); assert not os.path.exists("/proc/" + pid) or "Z" in open(f"/proc/{pid}/stat").read().split()[2]
+    left = subprocess.run(["grep", "-rlE", "linux-macos-ux/bin|lmux: |lmux-(tiling|desk|stage|snapbar|clipboard|quick|look)", s.dir + "/config", s.dir + "/data"], capture_output=True, text=True).stdout.split()
+    left = [f for f in left if not f.endswith(("before-lmux", ".rasi", "kglobalshortcutsrc", "kwinrc", "xfce4-session.xml", "xfce4-keyboard-shortcuts.xml")) and "/backups/" not in f]; assert not left, (left, [open(f).read()[-600:] for f in left])
+    names = [os.path.join(a, x) for a, ds, fs in os.walk(s.dir) for x in ds + fs if x.startswith("lmux-")]; assert not names, names
+    assert os.path.exists(s.dir + "/config/linux-macos-ux/snippets/mine.txt")
+    again = subprocess.run([ROOT + "/scripts/undo.sh", "--yes"], env=s.env, capture_output=True, text=True, timeout=60); assert again.returncode == 0, again.stdout
+
 def snap(s):
     """Super+Z: a place for this window, then windows for the rest; shared edges stay together."""
     for a, t in ("AppA", "a1"), ("AppB", "b1"), ("AppC", "c1"): s.open(a, t)
@@ -277,7 +392,7 @@ def thunar(s):
     assert not [t for t in s.state() if t.endswith(".txt")]
     s.press("Control_L", "l"); s.press("space"); time.sleep(1); assert not [t for t in s.state() if t.endswith(".txt")], "Space in the location bar opened a file"
 
-SCENARIOS = {f.__name__: f for f in (thunar, file_search, gear, capture, delayed, clipboard, quick_look, workspaces, quick_settings, jump, focus, zones, side_zones, snap)}
+SCENARIOS = {f.__name__: f for f in (thunar, file_search, gear, capture, delayed, clipboard, quick_look, workspaces, quick_settings, jump, focus, zones, side_zones, snap, snapbar, answers, look, rules, colours, undo)}
 live.SCENARIOS = {n: ((lambda s, f=f: (prepare(s), f(s))), {}) for n, f in SCENARIOS.items()}
 if __name__ == "__main__":
     names = sys.argv[1:] or list(SCENARIOS)

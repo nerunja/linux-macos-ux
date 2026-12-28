@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
 # macOS-style theme, icons and window buttons (WhiteSur).
-#   mac-look on [light|dark] | off | toggle | status
+#   mac-look on [light|dark] | off | toggle | status | colour
+#   mac-look auto on [07:00 19:00] | off | status    light from the first time, dark from the second
 # "on" records your current look first; "off" puts it back.
 set -euo pipefail
 cfg="${XDG_CONFIG_HOME:-$HOME/.config}"
 data="${XDG_DATA_HOME:-$HOME/.local/share}"
 state="$cfg/linux-macos-ux/look-before"   # exists only while the Mac look is on
+auto="$cfg/linux-macos-ux/look-auto"       # the two times; exists only while colours switch by themselves
+units="$cfg/systemd/user"
 xs=(/Net/ThemeName /Net/IconThemeName /Gtk/DecorationLayout)
 deco=(library theme ButtonsOnLeft ButtonsOnRight)
 kw=(--file kwinrc --group org.kde.kdecoration2)
@@ -60,10 +63,51 @@ off() {
   fi
   echo "Mac look is off."
 }
+colour() { case "$(xfconf-query -c xsettings -p /Net/ThemeName 2>/dev/null)" in *[Dd]ark) echo dark ;; *) echo light ;; esac; }
+due() { # which colour it should be now
+  local day night now
+  read -r day night < "$auto"
+  now="$(date +%H:%M)"
+  if [[ "$day" < "$night" ]]; then
+    if [[ "$now" < "$day" || ! "$now" < "$night" ]]; then echo dark; else echo light; fi
+  elif [[ "$now" < "$day" && ! "$now" < "$night" ]]; then echo dark; else echo light; fi
+}
+auto_now() { [ -e "$auto" ] && is_on || return 0; local c; c="$(due)"; [ "$c" = "$(colour)" ] || on "$c"; }
+auto_on() {
+  local t
+  for t in "$1" "$2"; do [[ "$t" =~ ^([01][0-9]|2[0-3]):[0-5][0-9]$ ]] || { echo "Give times as 07:00 19:00" >&2; exit 2; }; done
+  [ "$1" != "$2" ] || { echo "The two times must differ" >&2; exit 2; }
+  mkdir -p "$(dirname "$auto")" "$units"
+  echo "$1 $2" > "$auto"
+  printf '[Unit]\nDescription=Mac look: light by day, dark in the evening\n[Service]\nType=oneshot\nExecStart="%s" auto now\n' "$(realpath "$0")" > "$units/lmux-look.service"
+  printf '[Unit]\nDescription=Mac look: when to change\n[Timer]\nOnActiveSec=5\nOnCalendar=%s\nOnCalendar=%s\nAccuracySec=1\n[Install]\nWantedBy=timers.target\n' "$1" "$2" > "$units/lmux-look.timer"
+  systemctl --user daemon-reload
+  systemctl --user enable lmux-look.timer
+  systemctl --user restart lmux-look.timer
+  auto_now
+  echo "Light from $1, dark from $2."
+}
+auto_off() {
+  if [ -e "$units/lmux-look.timer" ]; then
+    systemctl --user disable --now lmux-look.timer || true
+    rm -f "$units/lmux-look.timer" "$units/lmux-look.service"
+    systemctl --user daemon-reload || true
+  fi
+  rm -f "$auto"
+  echo "Colours stay as they are."
+}
 case "${1:-}" in
+  colour) colour ;;
+  auto) case "${2:-}" in
+      on) auto_on "${3:-07:00}" "${4:-19:00}" ;;
+      off) auto_off ;;
+      now) auto_now ;;
+      status) if [ -e "$auto" ]; then cat "$auto"; else echo off; fi ;;
+      *) echo "Usage: mac-look auto on [07:00 19:00]|off|status" >&2; exit 2 ;;
+    esac ;;
   on) on "${2:-light}" ;;
   off) off ;;
   toggle) if is_on; then off; else on "${2:-light}"; fi ;;
   status) if is_on; then echo on; else echo off; fi ;;
-  *) echo "Usage: mac-look on [light|dark]|off|toggle|status" >&2; exit 2 ;;
+  *) echo "Usage: mac-look on [light|dark]|off|toggle|status|colour|auto" >&2; exit 2 ;;
 esac

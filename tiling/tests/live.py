@@ -15,10 +15,11 @@ class Session:
         os.mkdir(run, 0o700)
         subprocess.run([HERE + "/../build.sh", data + "/kwin/scripts/lmux-tiling"], check=True)
         subprocess.run([HERE + "/../../desk/build.sh", data + "/kwin/scripts/lmux-desk"], check=True)
+        subprocess.run([HERE + "/../../snapbar/build.sh", data + "/kwin/scripts/lmux-snapbar"], check=True)
         shutil.copytree(HERE + "/../../stage/package", data + "/kwin/scripts/lmux-stage")
         keys = "\n".join(f"{k}={v}" for k, v in config.items())
         open(cfg + "/kwinrc", "w").write(
-            f"[Plugins]\nlmux-tilingEnabled=true\nlmux-deskEnabled=true\nlmux-stageEnabled=true\n[Desktops]\nNumber=4\n[Script-lmux-tiling]\n{keys}\n")
+            f"[Plugins]\nlmux-tilingEnabled=true\nlmux-deskEnabled=true\nlmux-stageEnabled=true\nlmux-snapbarEnabled=true\n[Desktops]\nNumber=4\n[Script-lmux-tiling]\n{keys}\n")
         turn = open(os.path.join(tempfile.gettempdir(), f"lmux-tests-{os.getuid()}.lock"), "w")
         fcntl.flock(turn, fcntl.LOCK_EX)  # displays started together can clash over a number
         r, w = os.pipe()

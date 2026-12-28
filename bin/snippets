@@ -1,0 +1,77 @@
+#!/usr/bin/python3
+"""Saved pieces of text: Enter pastes one, Alt+Enter only copies it, Alt+Delete moves it to the wastebasket.
+
+Each is a text file in ~/.config/linux-macos-ux/snippets. {date} and {time} in one become today's date and the time.
+They are plain files: not a place for passwords.
+"""
+import os
+import subprocess
+import sys
+import time
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"))
+import lmux  # noqa: E402
+
+DIR = lmux.CONFIG + "/snippets"
+
+
+def read(path):
+    with open(path, encoding="utf-8", errors="replace") as f:
+        return f.read()
+
+
+def fill(text):
+    return text.replace("{date}", time.strftime("%Y-%m-%d")).replace("{time}", time.strftime("%H:%M"))
+
+
+def new():
+    try:
+        text = subprocess.run(["xclip", "-selection", "clipboard", "-o", "-t", "UTF8_STRING"], capture_output=True, timeout=3).stdout
+    except subprocess.TimeoutExpired:
+        text = b""
+    if not text.strip():
+        return lmux.notify("Snippets", "Copy the text first; there is none on the clipboard.")
+    got = lmux.menu([], text.decode("utf-8", "replace").split("\n")[0][:40].replace('"', "'").replace("\\", ""), "Name for the copied text", lines=1, custom=True)
+    name = got and got[0].strip().replace("/", "-").lstrip(".")
+    if not name:
+        return
+    path = f"{DIR}/{name}.txt"
+    if os.path.exists(path):
+        return lmux.notify("Snippets", f"There is already one called {name}.", "dialog-warning")
+    with open(path, "wb") as f:
+        f.write(text)
+    lmux.notify("Snippet saved", name)
+
+
+def main():
+    os.makedirs(DIR, mode=0o700, exist_ok=True)
+    at = 0
+    while True:
+        names = sorted((e.name[:-4] for e in os.scandir(DIR) if e.name.endswith(".txt")), key=str.lower)
+        rows = [(f"{n}   ·   {read(f'{DIR}/{n}.txt')[:120]}", "") for n in names]
+        rows += [("Save the copied text as a snippet", "list-add"), ("Open the snippets folder", "folder")]
+        got = lmux.menu(rows, "Enter: paste  ·  Alt+Enter: copy  ·  Alt+Del: remove", "Snippets", keys=("Alt+Return", "Alt+Delete"),
+                        width=900, selected=at)
+        if not got:
+            return
+        i, key = got
+        if i == len(names):
+            return new()
+        if i > len(names):
+            return lmux.start("xdg-open", DIR)
+        path = f"{DIR}/{names[i]}.txt"
+        if key == 2:
+            try:
+                lmux.Gio.File.new_for_path(path).trash(None)
+            except lmux.GLib.Error as e:
+                return lmux.notify("Snippet not removed", e.message, "dialog-warning")
+            at = max(0, i - 1)
+            continue
+        text = fill(read(path))
+        lmux.copy_text(text)
+        if key == 0:
+            lmux.paste()
+        return
+
+
+if __name__ == "__main__":
+    main()

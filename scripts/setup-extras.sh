@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Keys, autostart and file manager action for: clipboard history, snap layouts and zones, saved workspaces,
+# Keys, autostart and file manager action for: clipboard history, snippets, emoji, app rules, snap layouts and zones, saved workspaces,
 # app keys, quick settings, Quick Look, capture and focus mode. Safe to run again.
 set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
@@ -20,6 +20,9 @@ busctl --user call org.kde.kglobalaccel /kglobalaccel org.kde.KGlobalAccel setFo
 
 key '<Super>z' "$here/bin/snap"
 key '<Super>v' "$here/bin/clipboard"
+key '<Shift><Super>v' "$here/bin/snippets"
+key '<Super>period' "$here/bin/emoji"
+key '<Shift><Super>r' "$here/bin/app-rules"
 key '<Super>o' "$here/bin/workspace"
 key '<Super>Escape' "$here/bin/quick-settings"
 key '<Super>Print' "$here/bin/capture"

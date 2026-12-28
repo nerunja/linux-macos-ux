@@ -1,0 +1,62 @@
+#!/usr/bin/python3
+"""Emoji and symbols by name: Enter inserts one, Alt+Enter only copies it. The ones used last come first."""
+import os
+import sys
+import unicodedata
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"))
+import lmux  # noqa: E402
+
+RECENT = (os.environ.get("XDG_CACHE_HOME") or lmux.HOME + "/.cache") + "/linux-macos-ux/recent-emoji"
+COMMON = "₹€$£¥→←↑↓✓✗•…–—°±×÷≠≈≤≥∞√²³½©®™"
+SYMBOLS = [(0x20A0, 0x20CF), (0x2190, 0x21FF), (0xA1, 0xBF), (0xD7, 0xD7), (0xF7, 0xF7), (0x2010, 0x205E), (0x2070, 0x209C),
+           (0x2100, 0x215F), (0x391, 0x3C9), (0x2200, 0x22FF), (0x2500, 0x27BF), (0x2B05, 0x2B55)]
+
+
+def emoji():
+    """[(character, name, other words)] from the list inside GTK."""
+    from gi.repository import Gio, GLib, Gtk  # noqa: F401  (Gtk brings the list)
+    try:
+        data = Gio.resources_lookup_data("/org/gtk/libgtk/emoji/en.data", Gio.ResourceLookupFlags.NONE)
+    except GLib.Error:
+        return []
+    out = []
+    for codes, name, more, _ in GLib.Variant.new_from_bytes(GLib.VariantType("a(ausasu)"), data, True).unpack():
+        out.append(("".join(chr(c) for c in codes if c), name, " ".join(w for w in more if w not in name.split())))  # 0: skin tone
+    return out
+
+
+def symbols():
+    for c in COMMON:
+        yield c, unicodedata.name(c).lower(), ""
+    for low, high in SYMBOLS:
+        for c in map(chr, range(low, high + 1)):
+            name = unicodedata.name(c, "")
+            if name and unicodedata.category(c)[0] in "SPNL":
+                yield c, name.lower(), ""
+
+
+def main():
+    items = {c: (n, more) for c, n, more in [*symbols(), *emoji()]}  # an emoji's name wins over the symbol's
+    try:
+        with open(RECENT, encoding="utf-8") as f:
+            recent = [c for c in f.read().split("\n") if c in items]
+    except OSError:
+        recent = []
+    order = recent + [c for c in [*COMMON, *(e for e, *_ in emoji())] if c not in recent]
+    seen = set(order)
+    order += [c for c in items if c not in seen]
+    got = lmux.menu([(f"{c}   {items[c][0]}   {items[c][1]}", "") for c in order], "Enter: insert  ·  Alt+Enter: copy", "Emoji and symbols",
+                    keys=("Alt+Return",), more=["-no-show-icons"])
+    if not got:
+        return
+    c = order[got[0]]
+    os.makedirs(os.path.dirname(RECENT), exist_ok=True)
+    with open(RECENT, "w", encoding="utf-8") as f:
+        f.write("\n".join(([c] + [r for r in recent if r != c])[:30]))
+    lmux.copy_text(c)
+    if got[1] == 0:
+        lmux.paste()
+
+
+if __name__ == "__main__":
+    main()

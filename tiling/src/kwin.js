@@ -249,7 +249,7 @@ function snapState(screen) {
         return w.managed && w.normalWindow && !w.skipTaskbar && onDesktop(w, desktop) &&
             (w.fullScreen || (w.moveable && w.resizeable)) && !(staged && w.minimized);
     });
-    return { area: area, gap: gap, zones: zones, windows: windows.map(function (w) {
+    return { area: area, gap: gap, zones: zones, layouts: layoutsFor(area), windows: windows.map(function (w) {
         return { id: idOf(w), title: String(w.caption), app: appOf(w), desktop: String(w.desktopFileName || ""), active: w === active };
     }) };
 }
@@ -271,6 +271,18 @@ function snapTo(id, zone, screen, was) {
     workspace.raiseWindow(w);
     workspace.activeWindow = w;
     later();
+}
+
+// The bar that snapbar/ shows during a drag is one of KWin's own windows, found by its place. Both sides work out its
+// cells from the same function.
+var barFor = null; // the window being dragged while the bar shows
+function dragStep(w) {
+    if (!w.move) return;
+    var b = snapBar(workspace.clientArea(KWin.PlacementArea, w.output, workspace.currentDesktop));
+    barFor = workspace.windowList().some(function (o) {
+        var g = o.frameGeometry;
+        return !o.managed && !o.hidden && g.x === b.x && g.y === b.y && g.width === b.width && g.height === b.height;
+    }) ? { id: idOf(w), bar: b } : null;
 }
 
 function snap() {
@@ -323,6 +335,9 @@ function dragDone(w) {
     var id = idOf(w), before = dragStart[id];
     delete dragStart[id];
     var g = w.frameGeometry;
+    var bar = barFor && barFor.id === id ? barFor.bar : null, cell = bar ? cellAt(bar, workspace.cursorPos) : -1;
+    barFor = null;
+    if (before && cell >= 0) return snapTo(id, bar.cells[cell].zone, w.output, before);
     if (before && w.tile && w.tile !== before.tile) { // dropped in one of KWin's zones, or at a screen edge
         var z = w.tile.relativeGeometry;
         return snapTo(id, [z.x * 100, z.y * 100, z.width * 100, z.height * 100], w.output, before);
@@ -349,6 +364,7 @@ function watch(w) {
         dragStart[idOf(w)] = copyRect(w.frameGeometry);
         dragStart[idOf(w)].tile = w.tile;
     });
+    w.interactiveMoveResizeStepped.connect(function () { dragStep(w); });
     w.interactiveMoveResizeFinished.connect(function () { dragDone(w); });
 }
 

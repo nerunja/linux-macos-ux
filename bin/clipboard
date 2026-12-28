@@ -86,13 +86,6 @@ def copy(path):
     lmux.start("xclip", "-selection", "clipboard", *kind, "-i", path)
 
 
-def paste():
-    time.sleep(.25)  # let the menu close and the window get the focus back
-    w = lmux.screen().get_active_window()
-    terminal = w and any(c.lower() in lmux.TERMINALS for c in lmux.classes(w))
-    lmux.press(*(["Control_L", "Shift_L", "v"] if terminal else ["Control_L", "v"]))
-
-
 def label(path):
     if path.endswith(".png"):
         return "Picture  ·  " + time.strftime("%H:%M", time.localtime(os.path.getmtime(path))), path
@@ -126,7 +119,7 @@ def choose():
             continue
         copy(paths[i])
         if key == 0:
-            paste()
+            lmux.paste()
         return
 
 

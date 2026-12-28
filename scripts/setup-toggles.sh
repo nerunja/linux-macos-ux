@@ -16,6 +16,10 @@ entry quick-settings "Quick settings" "$here/bin/quick-settings" preferences-sys
 entry clipboard "Clipboard history" "$here/bin/clipboard" edit-paste
 entry workspaces "Saved workspaces" "$here/bin/workspace" preferences-desktop-workspaces
 entry capture "Screenshot, copy text or record" "$here/bin/capture" applets-screenshooter
+entry emoji "Emoji and symbols" "$here/bin/emoji" face-smile
+entry snippets "Text snippets" "$here/bin/snippets" accessories-text-editor
+entry app-rules "App rules" "$here/bin/app-rules" preferences-system-windows-actions
+entry colour "Copy a colour from the screen" "$here/bin/capture colour" color-picker
 entry snap "Snap layouts" "$here/bin/snap" preferences-system-windows
 entry zones "Zones: edit the layout" "busctl --user call org.kde.kglobalaccel /component/kwin org.kde.kglobalaccel.Component invokeShortcut s \"Edit Tiles\"" preferences-system-windows busctl
 entry side-zones "Zones: halves and quarters" "busctl --user call org.kde.kglobalaccel /component/kwin org.kde.kglobalaccel.Component invokeShortcut s \"lmux Side Zones\"" preferences-system-windows busctl
