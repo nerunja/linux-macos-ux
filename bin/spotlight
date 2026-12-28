@@ -1,0 +1,63 @@
+#!/usr/bin/python3
+"""Open the search window and keep recently opened apps at the top.
+
+rofi lists apps by its launch counts. After each launch this rewrites those
+counts so that their order is simply most recent first.
+"""
+import os
+import subprocess
+import sys
+
+HOME = os.path.expanduser("~")
+CACHE = os.path.join(os.environ.get("XDG_CACHE_HOME") or HOME + "/.cache", "rofi3.druncache")
+THEME = os.path.join(os.environ.get("XDG_CONFIG_HOME") or HOME + "/.config", "linux-macos-ux/spotlight.rasi")
+KEEP = 25
+
+
+def read():
+    """App id -> count, highest count first."""
+    counts = {}
+    try:
+        with open(CACHE, encoding="utf-8") as f:
+            for line in f:
+                count, _, app = line.strip().partition(" ")
+                if app and count.lstrip("-").isdigit():
+                    counts[app] = int(count)
+    except FileNotFoundError:
+        pass
+    return dict(sorted(counts.items(), key=lambda kv: -kv[1]))
+
+
+def launched(before, after):
+    """The app rofi just counted. rofi may also shift every count by the same amount."""
+    new = [a for a in after if a not in before]
+    if new:
+        return new[0]
+    return max(after, key=lambda a: after[a] - before[a], default=None)
+
+
+def stamp():
+    try:
+        s = os.stat(CACHE)
+        return s.st_mtime_ns, s.st_ino
+    except FileNotFoundError:
+        return None
+
+
+def main():
+    before, was = read(), stamp()
+    code = subprocess.run(["rofi", "-show", "combi", "-theme", THEME, *sys.argv[1:]]).returncode
+    if stamp() == was:
+        return code  # closed, or switched to a window
+    app = launched(before, read())
+    if app:
+        order = ([app] + [a for a in before if a != app])[:KEEP]
+        tmp = CACHE + ".new"
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.writelines(f"{len(order) - 1 - i} {a}\n" for i, a in enumerate(order))
+        os.replace(tmp, CACHE)
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main())

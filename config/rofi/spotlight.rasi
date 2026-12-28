@@ -1,0 +1,33 @@
+/* Centred, Spotlight-like search: apps and open windows in one list. */
+configuration {
+  modes: "combi";
+  combi-modes: "drun,window";
+  show-icons: true;
+  drun-display-format: "{name}";
+  display-combi: "";
+  combi-display-format: "{text}";
+  sort: true;
+  sorting-method: "fzf";
+}
+* {
+  font: "Noto Sans 16";
+  background-color: transparent;
+  text-color: #f2f2f7;
+}
+window {
+  location: center;
+  anchor: north;
+  y-offset: -25%;
+  width: 760px;
+  border: 1px;
+  border-color: #ffffff30;
+  border-radius: 14px;
+  background-color: #26262aee;
+}
+inputbar { padding: 18px 22px; children: [ entry ]; }
+entry { font: "Noto Sans 22"; placeholder: "Search apps and windows"; placeholder-color: #8e8e93; }
+listview { lines: 8; dynamic: true; fixed-height: false; scrollbar: false; padding: 0 10px 10px; }
+element { padding: 9px 12px; spacing: 12px; border-radius: 8px; }
+element selected { background-color: #0a84ff; }
+element-icon { size: 30px; }
+element-text { vertical-align: 0.5; text-color: inherit; }

@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Session window manager: KWin, or xfwm4 if KWin is off, missing or fails.
+set -u
+menu="$(cd "$(dirname "$0")/.." && pwd)/scripts/super-menu.sh"
+state="${XDG_CONFIG_HOME:-$HOME/.config}/linux-macos-ux/wm"
+wm=kwin
+[ -r "$state" ] && wm="$(cat "$state")"
+if [ "$wm" = kwin ] && command -v kwin_x11 >/dev/null; then
+  workspaces="$(xfconf-query -c xfwm4 -p /general/workspace_count 2>/dev/null)"
+  # KWin's shortcut service; its own autostart entry is for KDE sessions only.
+  systemctl --user import-environment DISPLAY XAUTHORITY 2>/dev/null
+  "$menu" kwin || true
+  systemctl --user start plasma-kglobalaccel.service 2>/dev/null
+  child=
+  trap '[ -n "$child" ] && kill "$child" 2>/dev/null; exit 0' TERM INT HUP
+  kwin_x11 --replace & child=$!
+  wait "$child"; rc=$?
+  # Exit 0 means it was replaced or the session is ending. Anything else is a crash.
+  [ "$rc" -eq 0 ] && exit 0
+  echo "start-wm: kwin_x11 failed ($rc), using xfwm4" >&2
+  systemctl --user stop plasma-kglobalaccel.service 2>/dev/null
+  # xfwm4 copies KWin's workspace count when it takes over, so put ours back.
+  [ -n "$workspaces" ] && (sleep 3; xfconf-query -c xfwm4 -p /general/workspace_count -s "$workspaces") &
+fi
+"$menu" xfce || true
+exec xfwm4 --replace

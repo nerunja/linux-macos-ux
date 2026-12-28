@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# Hot corners and workspaces for KWin. Safe to run again.
+# Corner numbers: 1 top-right, 3 bottom-right, 5 bottom-left, 7 top-left, 9 none.
+set -euo pipefail
+set_() { kwriteconfig6 --file kwinrc --group "$1" --key "$2" "$3"; }
+workspaces="$(xfconf-query -c xfwm4 -p /general/workspace_count 2>/dev/null || echo 4)"
+set_ Desktops Number "$workspaces"
+set_ Effect-overview BorderActivate 7          # all windows
+set_ Effect-windowview BorderActivateClass 1   # current app's windows
+set_ ElectricBorders BottomLeft ShowDesktop
+set_ Effect-overview GridBorderActivate 3      # workspaces grid
+set_ Windows ElectricBorderDelay 150
+set_ Windows ElectricBorderCooldown 350

@@ -1,0 +1,92 @@
+// Scratchpad: one window that a key shows over everything and hides again.
+// It is sticky, so the tiling script leaves it alone, and it stays in the window
+// list, so it can always be reached without this script.
+
+var CLASS = "lmux-scratchpad"; // the terminal started by lmux-scratchpad.desktop
+var pad = null;                // { window, before, own }
+
+function rect(r) { return { x: r.x, y: r.y, width: r.width, height: r.height }; }
+function isOwn(w) { return String(w.resourceClass).toLowerCase() === CLASS; }
+
+function place() {
+    if (!pad) return;
+    var w = pad.window;
+    // Tiling, if on, has by now put the window back to its untiled size.
+    if (!pad.before) {
+        pad.before = { maximize: w.maximizeMode };
+        if (w.maximizeMode !== 0) w.setMaximize(false, false);
+        pad.before.geometry = rect(w.frameGeometry);
+    }
+    var a = workspace.clientArea(KWin.PlacementArea, workspace.activeScreen, workspace.currentDesktop);
+    var width = Math.round(a.width * 0.6), height = Math.round(a.height * 0.6);
+    w.frameGeometry = { x: Math.round(a.x + (a.width - width) / 2), y: Math.round(a.y + (a.height - height) / 2),
+        width: width, height: height };
+}
+var placing = new QTimer();
+placing.singleShot = true;
+placing.interval = 150;
+placing.timeout.connect(place);
+
+function take(w) {
+    if (pad) release();
+    pad = { window: w, before: null, own: isOwn(w) };
+    if (w.fullScreen) w.fullScreen = false;
+    w.onAllDesktops = true;
+    w.keepAbove = true;
+    workspace.activeWindow = w;
+    placing.start();
+}
+
+function release() {
+    var p = pad, w = p.window;
+    pad = null;
+    placing.stop();
+    w.minimized = false;
+    w.keepAbove = false;
+    if (p.before) {
+        w.frameGeometry = p.before.geometry;
+        if (p.before.maximize !== 0) w.setMaximize((p.before.maximize & 1) !== 0, (p.before.maximize & 2) !== 0);
+    }
+    w.desktops = [workspace.currentDesktop];
+}
+
+function toggle() {
+    if (!pad) {
+        callDBus("org.kde.kglobalaccel", "/component/lmux_scratchpad_desktop",
+            "org.kde.kglobalaccel.Component", "invokeShortcut", "_launch");
+    } else if (pad.window.minimized || !pad.window.active) {
+        pad.window.minimized = false;
+        workspace.activeWindow = pad.window;
+    } else {
+        pad.window.minimized = true;
+    }
+}
+
+function sendOrReturn() {
+    var w = workspace.activeWindow;
+    if (!w || !w.normalWindow) return;
+    if (pad && pad.window === w) release();
+    else take(w);
+}
+
+function carry(index) {
+    var w = workspace.activeWindow, d = workspace.desktops[index];
+    if (!d) return;
+    if (w && w.normalWindow && !w.onAllDesktops) w.desktops = [d];
+    workspace.currentDesktop = d;
+    if (w && w.normalWindow) workspace.activeWindow = w;
+}
+
+registerShortcut("lmux Scratchpad", "Scratchpad: show or hide", "Meta+S", toggle);
+registerShortcut("lmux Scratchpad Send", "Scratchpad: put this window in, or take it out", "Meta+Shift+S", sendOrReturn);
+// With Shift held, KDE matches the symbol on the key, not the digit (US layout).
+["!", "@", "#", "$"].forEach(function (symbol, i) {
+    var n = i + 1;
+    registerShortcut("lmux Carry " + n, "Go to workspace " + n + " with this window", "Meta+" + symbol,
+        function () { carry(n - 1); });
+});
+
+workspace.windowAdded.connect(function (w) { if (isOwn(w) && w.normalWindow && !pad) take(w); });
+workspace.windowRemoved.connect(function (w) { if (pad && pad.window === w) { pad = null; placing.stop(); } });
+// Pick the scratchpad terminal up again after KWin restarts.
+workspace.windowList().forEach(function (w) { if (!pad && isOwn(w) && w.normalWindow) take(w); });

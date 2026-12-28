@@ -1,0 +1,243 @@
+#!/usr/bin/env python3
+"""Drive the tiling script in a real KWin on a private X display and D-Bus session.
+Usage: live.py [scenario ...]   (each scenario gets its own KWin)"""
+import json, os, re, shutil, signal, subprocess, sys, tempfile, time
+from concurrent.futures import ThreadPoolExecutor
+HERE = os.path.dirname(os.path.abspath(__file__))
+KGA = "/usr/lib/x86_64-linux-gnu/libexec/kglobalacceld"
+
+class Session:
+    def __init__(self, name, config):
+        self.dir = tempfile.mkdtemp(prefix=f"lmux-{name}-")
+        self.procs, self.wins, self.n = [], {}, 0
+        cfg, data, run = (os.path.join(self.dir, d) for d in ("config", "data", "run"))
+        for d in (cfg, data): os.mkdir(d)
+        os.mkdir(run, 0o700)
+        subprocess.run([HERE + "/../build.sh", data + "/kwin/scripts/lmux-tiling"], check=True)
+        subprocess.run([HERE + "/../../desk/build.sh", data + "/kwin/scripts/lmux-desk"], check=True)
+        keys = "\n".join(f"{k}={v}" for k, v in config.items())
+        open(cfg + "/kwinrc", "w").write(
+            f"[Plugins]\nlmux-tilingEnabled=true\nlmux-deskEnabled=true\n[Desktops]\nNumber=4\n[Script-lmux-tiling]\n{keys}\n")
+        r, w = os.pipe()
+        self.start(["Xvfb", "-displayfd", str(w), "-screen", "0", "1600x1000x24", "-nolisten", "tcp"], os.environ, pass_fds=(w,))
+        os.close(w)
+        display = os.read(r, 20).decode().strip(); os.close(r)
+        self.env = {k: v for k, v in os.environ.items() if not re.match("KDE|QT_|SESSION_|WAYLAND|DBUS|XAUTH", k)}
+        self.env.update(DISPLAY=":" + display, HOME=self.dir, XDG_CONFIG_HOME=cfg, XDG_DATA_HOME=data,
+                        XDG_CACHE_HOME=self.dir + "/cache", XDG_RUNTIME_DIR=run, XDG_SESSION_TYPE="x11",
+                        QT_QPA_PLATFORM="xcb", LIBGL_ALWAYS_SOFTWARE="1", GDK_BACKEND="x11", NO_AT_BRIDGE="1")
+        out = subprocess.Popen(["dbus-daemon", "--session", "--nofork", "--print-address=1"], env=self.env,
+                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+        self.procs.append(out)
+        self.env["DBUS_SESSION_BUS_ADDRESS"] = out.stdout.readline().strip()
+        subprocess.run([HERE + "/../../scripts/super-menu.sh", "service", f"touch {self.dir}/menu"], env=self.env, check=True)
+        subprocess.run([HERE + "/../../desk/service.sh", f"/usr/bin/python3 {HERE}/client.py lmux-scratchpad pad"], env=self.env, check=True)
+        self.start([KGA], self.env)
+        self.log = self.dir + "/kwin.log"
+        self.start(["kwin_x11"], self.env, stdout=open(self.log, "w"), stderr=subprocess.STDOUT)
+        self.until(lambda: "lmux Tile All" in self.shortcuts(), "tiling script to load", 25)
+
+    def start(self, cmd, env, **kw):
+        kw.setdefault("stdout", subprocess.DEVNULL); kw.setdefault("stderr", subprocess.DEVNULL)
+        p = subprocess.Popen(cmd, env=env, **kw); self.procs.append(p); return p
+
+    def bus(self, *a):
+        return subprocess.run(["busctl", "--address=" + self.env["DBUS_SESSION_BUS_ADDRESS"], "call", *a],
+                              env=self.env, capture_output=True, text=True).stdout
+
+    def shortcuts(self):
+        return self.bus("org.kde.kglobalaccel", "/component/kwin", "org.kde.kglobalaccel.Component", "shortcutNames")
+
+    def press(self, *keys):
+        subprocess.run(["/usr/bin/python3", HERE + "/press.py", *keys], env=self.env, check=True); time.sleep(1)
+
+    def key(self, name):
+        self.bus("org.kde.kglobalaccel", "/component/kwin", "org.kde.kglobalaccel.Component", "invokeShortcut", "s", "lmux " + name)
+        time.sleep(.5)
+
+    def js(self, code):
+        self.n += 1; tag = f"T{self.n}"
+        path = f"{self.dir}/{tag}.js"
+        open(path, "w").write(
+            "function win(t){return workspace.windowList().filter(function(w){return w.caption===t})[0]}\n"
+            f"var out=(function(){{{code}}})(); print('{tag}='+JSON.stringify(out===undefined?null:out)+'=END');")
+        n = self.bus("org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting", "loadScript", "ss", path, tag).split()[1]
+        self.bus("org.kde.KWin", f"/Scripting/Script{n}", "org.kde.kwin.Script", "run")
+        found = self.until(lambda: re.search(f"{tag}=(.*)=END", open(self.log).read()), "script result")
+        self.bus("org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting", "unloadScript", "s", tag)
+        return json.loads(found[1])
+
+    def until(self, f, what, limit=8):
+        end = time.time() + limit
+        while time.time() < end:
+            v = f()
+            if v: return v
+            time.sleep(.1)
+        raise AssertionError("timed out waiting for " + what + "\n" + open(self.log).read()[-1500:])
+
+    def state(self):
+        ws = self.js("return workspace.windowList().filter(function(w){return w.normalWindow||w.dialog}).map(function(w){"
+                     "var g=w.frameGeometry;return {t:w.caption,g:[g.x,g.y,g.width,g.height],"
+                     "d:workspace.desktops.indexOf(w.desktops[0]),m:w.maximizeMode,min:w.minimized}})")
+        return {w["t"]: w for w in ws}
+
+    def open(self, cls, title, *kind):
+        self.wins[title] = self.start(["/usr/bin/python3", HERE + "/client.py", cls, title, *kind], self.env)
+        self.until(lambda: title in self.state(), title); time.sleep(.3)
+
+    def close(self, title):
+        self.wins[title].terminate(); self.until(lambda: title not in self.state(), title + " to close"); time.sleep(.3)
+
+    def focus(self, title): self.js(f"workspace.activeWindow=win('{title}')"); time.sleep(.2)
+    def do(self, title, code): self.js(f"var w=win('{title}');{code}"); time.sleep(.5)
+
+    def tiled(self, *titles, area=(0, 0, 1600, 1000), gap=8):
+        """The titles exactly fill the area with the given gap and never overlap."""
+        st = self.state(); r = [st[t]["g"] for t in titles]
+        for i, a in enumerate(r):
+            assert a[0] >= gap and a[1] >= gap and a[0]+a[2] <= area[2]-gap and a[1]+a[3] <= area[3]-gap, (titles[i], a)
+            for b in r[i+1:]:
+                assert a[0]+a[2]+gap <= b[0] or b[0]+b[2]+gap <= a[0] or a[1]+a[3]+gap <= b[1] or b[1]+b[3]+gap <= a[1], (a, b)
+        assert abs(sum((a[2]+gap)*(a[3]+gap) for a in r) - (area[2]-gap)*(area[3]-gap)) < 2, r
+
+    def stop(self):
+        for p in reversed(self.procs):
+            if p.poll() is None: p.terminate()
+        for p in self.procs:
+            try: p.wait(5)
+            except subprocess.TimeoutExpired: p.kill()
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+def geo(s): return {t: (w["g"], w["d"], w["m"], w["min"]) for t, w in s.state().items()}
+
+def all_apps(s):
+    s.open("AppA", "a1"); s.open("AppB", "b1"); s.open("AppA", "a2", "max")
+    before = geo(s); s.key("Tile All"); s.tiled("a1", "b1", "a2")
+    s.key("Tile All"); assert geo(s) == before, (before, geo(s))
+    s.key("Tile All"); s.open("AppC", "c1", "dialog"); s.open("AppC", "c2")
+    s.tiled("a1", "b1", "a2", "c1", "c2"); assert s.state()["c1-dialog"]["g"][2] < 400
+    s.close("b1"); s.tiled("a1", "a2", "c1", "c2")
+    s.do("a2", "w.minimized=true"); s.tiled("a1", "c1", "c2")
+    s.do("a2", "w.minimized=false"); s.tiled("a1", "a2", "c1", "c2")
+
+def controls(s):
+    for t in "abc": s.open("App" + t, t)
+    before = geo(s); s.key("Tile All"); g = s.state(); s.focus("a"); s.key("Swap Right"); h = s.state(); s.tiled("a", "b", "c")
+    assert h["a"]["g"] != g["a"]["g"]
+    s.key("Ratio Grow"); s.tiled("a", "b", "c"); assert s.state() != h
+    s.key("Float"); s.tiled("b", "c"); s.key("Float"); s.tiled("a", "b", "c")
+    s.do("b", "w.setMaximize(true,true)"); s.tiled("a", "c"); s.do("b", "w.setMaximize(false,false)"); s.tiled("a", "b", "c")
+    s.do("b", "w.fullScreen=true"); s.tiled("a", "c"); assert s.state()["b"]["g"] == [0, 0, 1600, 1000]; s.do("b", "w.fullScreen=false"); s.tiled("a", "b", "c")
+    s.do("c", "w.desktops=[workspace.desktops[1]]"); s.tiled("a", "b")
+    s.key("Tile Off"); s.key("Tile Off"); after = geo(s)
+    assert after["a"] == before["a"] and after["b"] == before["b"], (before, after)
+
+def app_leave(s):
+    s.open("AppA", "a1"); s.open("AppB", "b1"); s.open("AppA", "a2"); before = geo(s)
+    s.focus("a1"); s.key("Tile App"); s.tiled("a1", "a2"); assert geo(s)["b1"] == before["b1"]
+    assert s.js("return workspace.stackingOrder.filter(function(w){return w.normalWindow})[0].caption") == "b1"
+    s.open("AppA", "a3"); s.tiled("a1", "a2", "a3"); s.close("a3")
+    s.key("Tile App"); assert geo(s) == before, (before, geo(s))
+
+def app_move(s):
+    s.open("AppA", "a1"); s.open("AppB", "b1", "dialog"); s.open("AppA", "a2"); before = geo(s)
+    s.focus("a1"); s.key("Tile App Alternate"); s.tiled("a1", "a2"); st = s.state()
+    assert st["b1"]["d"] == 1 and st["b1-dialog"]["d"] == 1, st
+    s.key("Tile Off"); assert geo(s) == before, (before, geo(s))
+    s.focus("a1"); s.key("Tile App Alternate"); s.close("a1"); s.close("a2"); assert s.state()["b1"]["d"] == 0
+
+def app_move_full(s):
+    for i in range(1, 4):
+        s.open("AppX", f"x{i}"); s.do(f"x{i}", f"w.desktops=[workspace.desktops[{i}]]")
+    s.open("AppB", "b1"); s.open("AppA", "a1"); s.focus("a1"); s.key("Tile App")
+    n = "return workspace.desktops.length"
+    assert s.state()["b1"]["d"] == 4 and s.js(n) == 5
+    s.key("Tile App"); assert s.state()["b1"]["d"] == 0 and s.js(n) == 4
+
+def settings_change(s):
+    def put(k, v):
+        subprocess.run(["kwriteconfig6", "--file", "kwinrc", "--group", "Script-lmux-tiling", "--key", k, v], env=s.env, check=True)
+        s.bus("org.kde.KWin", "/KWin", "org.kde.KWin", "reconfigure"); time.sleep(.8)
+    s.open("AppA", "a1"); s.open("AppB", "b1"); before = geo(s)
+    put("loginMode", "1"); s.tiled("a1", "b1")
+    put("gap", "30"); s.tiled("a1", "b1", gap=30)
+    put("loginMode", "0"); assert geo(s) == before, (before, geo(s))
+
+def real_keys(s):
+    """Physical-style key presses, with Xfce's settings daemon owning its own shortcuts."""
+    menu, app = s.dir + "/menu", s.dir + "/app"
+    def xf(k, t, v): subprocess.run(["xfconf-query", "-c", "xfce4-keyboard-shortcuts", "-p", "/commands/custom/" + k,
+                                     "-n", "-t", t, "-s", v], env=s.env, check=True)
+    xf("override", "bool", "true"); xf("<Super>e", "string", "touch " + app)
+    s.start(["xfsettingsd", "--no-daemon"], s.env); time.sleep(2)
+    s.open("AppA", "a1"); s.open("AppB", "b1"); before = geo(s)
+    press = lambda *k: (subprocess.run(["/usr/bin/python3", HERE + "/press.py", *k], env=s.env, check=True), time.sleep(1))
+    press("Super_L", "Alt_L", "t"); s.tiled("a1", "b1"); press("Alt_L", "Super_L", "t"); assert geo(s) == before
+    s.focus("a1"); press("Super_L", "Alt_L", "c"); s.tiled("a1"); press("Super_L", "Alt_L", "c"); assert geo(s) == before
+    press("Super_L", "e"); assert os.path.exists(app), "Xfce shortcut did not run"
+    assert not os.path.exists(menu), "menu opened after a combination"
+    press("Super_L"); assert os.path.exists(menu), "menu did not open on a Super tap"
+
+def scratchpad(s):
+    middle = [320, 200, 960, 600]
+    s.open("AppA", "a1"); s.open("AppB", "b1", "max"); s.tiled("a1", "b1")
+    hidden = lambda t: s.state()[t]["min"]
+    s.press("Super_L", "s"); s.until(lambda: "pad" in s.state(), "scratchpad to start"); time.sleep(.6)
+    assert s.state()["pad"]["g"] == middle, s.state()["pad"]; s.tiled("a1", "b1")
+    s.press("Super_L", "s"); assert hidden("pad"); s.js("workspace.currentDesktop=workspace.desktops[2]")
+    s.press("Super_L", "s"); assert not hidden("pad") and s.js("return win('pad').onAllDesktops && win('pad').keepAbove")
+    s.js("workspace.currentDesktop=workspace.desktops[0]")
+    s.focus("b1"); s.press("Super_L", "Shift_L", "s"); time.sleep(.3)   # swap b1 in; the terminal becomes a normal window
+    assert s.state()["b1"]["g"] == middle, s.state()["b1"]; s.tiled("a1", "pad")
+    s.press("Super_L", "Shift_L", "s"); s.tiled("a1", "b1", "pad")      # and back out
+    s.key("Tile Off"); s.key("Tile Off"); assert s.state()["b1"]["m"] == 3, s.state()["b1"]
+    s.focus("a1"); s.press("Super_L", "Shift_L", "s"); s.close("a1")
+    s.js("win('pad').closeWindow()"); s.until(lambda: "pad" not in s.state(), "pad to close")
+    s.press("Super_L", "s"); s.until(lambda: "pad" in s.state(), "scratchpad to start again")
+
+def workspace_keys(s):
+    subprocess.run([HERE + "/../../scripts/configure-shortcuts.sh"], env=s.env, check=True)
+    cur = lambda: s.js("return workspace.desktops.indexOf(workspace.currentDesktop)")
+    s.open("AppA", "a1"); s.open("AppB", "b1")
+    for k, d in (("3", 2), ("4", 3), ("1", 0)): s.press("Super_L", k); assert cur() == d, (k, cur())
+    s.press("Control_L", "F2"); assert cur() == 1
+    s.press("Super_L", "1"); s.focus("b1")
+    for k in "2", "4", "3", "1", "2":
+        s.press("Super_L", "Shift_L", k); st = s.state()
+        assert cur() == int(k) - 1 == st["b1"]["d"] and st["a1"]["d"] == 0, (k, cur(), st)
+        assert s.js("return workspace.activeWindow.caption") == "b1"
+    s.press("Super_L", "3"); s.press("Super_L", "Shift_L", "4"); assert cur() == 3   # empty workspace: just go there
+
+def login_all(s):
+    s.open("AppA", "a1"); s.open("AppB", "b1", "max"); s.tiled("a1", "b1", gap=20)
+    s.open("Never", "n1"); s.tiled("a1", "b1", gap=20)
+    s.js("workspace.currentDesktop=workspace.desktops[2]"); s.open("AppA", "a2"); s.tiled("a2", gap=20)
+
+def login_per(s):
+    s.open("AppA", "a1"); assert s.state()["a1"]["g"][2] < 600
+    s.js("workspace.currentDesktop=workspace.desktops[1]"); s.open("AppA", "a2"); s.open("AppB", "b2"); s.tiled("a2", "b2")
+    s.js("workspace.currentDesktop=workspace.desktops[2]"); s.open("AppA", "a3"); s.open("AppB", "b3"); s.tiled("a3")
+    assert s.state()["b3"]["g"][2] < 600
+
+SCENARIOS = {"all_apps": (all_apps, {}), "controls": (controls, {}), "app_leave": (app_leave, {}),
+    "app_move": (app_move, {}), "app_move_full": (app_move_full, {"otherApps": 1}),
+    "settings_change": (settings_change, {}), "real_keys": (real_keys, {}),
+    "scratchpad": (scratchpad, {"loginMode": 1}), "workspace_keys": (workspace_keys, {}),
+    "login_all": (login_all, {"loginMode": 1, "gap": 20, "neverTile": "never"}),
+    "login_per": (login_per, {"loginMode": 2, "workspaceModes": "off,all,app,off"})}
+
+def run(name):
+    f, config = SCENARIOS[name]; s = None; t = time.time()
+    try:
+        s = Session(name, config); f(s); return name, None, time.time() - t
+    except Exception as e:
+        import traceback
+        return name, "".join(traceback.format_exception(e)[-3:]), time.time() - t
+    finally:
+        if s: s.stop()
+
+if __name__ == "__main__":
+    names = sys.argv[1:] or list(SCENARIOS)
+    with ThreadPoolExecutor(3) as ex: results = list(ex.map(run, names))
+    for n, err, t in results: print(f"{'FAIL' if err else 'ok  '} {n} ({t:.0f}s)" + (f"\n{err}" if err else ""))
+    sys.exit(any(e for _, e, _ in results))

@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Switch window manager now and remember the choice for the next login.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+state="${XDG_CONFIG_HOME:-$HOME/.config}/linux-macos-ux/wm"
+log="${XDG_STATE_HOME:-$HOME/.local/state}/linux-macos-ux"
+case "${1:-}" in
+  kwin) command -v kwin_x11 >/dev/null || { echo "kwin_x11 is not installed" >&2; exit 1; } ;;
+  xfwm4) ;;
+  *) echo "Usage: wm-switch kwin|xfwm4" >&2; exit 2 ;;
+esac
+mkdir -p "$(dirname "$state")" "$log"
+echo "$1" > "$state"
+workspaces="$(xfconf-query -c xfwm4 -p /general/workspace_count)"
+setsid -f "$here/start-wm" >"$log/wm.log" 2>&1 </dev/null
+if [ "$1" = xfwm4 ]; then
+  sleep 3
+  xfconf-query -c xfwm4 -p /general/workspace_count -s "$workspaces"
+  systemctl --user stop plasma-kglobalaccel.service || true
+fi
+echo "Using $1 now and at login."

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+<class>TilingConfig</class>
+<widget class="QWidget" name="TilingConfig">
+<layout class="QFormLayout" name="form">
+<item row="0" column="0"><widget class="QLabel" name="l0"><property name="text"><string>Tiling at login:</string></property></widget></item><item row="0" column="1"><widget class="QComboBox" name="kcfg_loginMode"><item><property name="text"><string>Off until toggled</string></property></item><item><property name="text"><string>All apps</string></property></item><item><property name="text"><string>Per workspace</string></property></item></widget></item>
+<item row="1" column="0"><widget class="QLabel" name="l1"><property name="text"><string>Per workspace (off, all or app, in order):</string></property></widget></item><item row="1" column="1"><widget class="QLineEdit" name="kcfg_workspaceModes"/></item>
+<item row="2" column="0"><widget class="QLabel" name="l2"><property name="text"><string>Other apps when tiling one app:</string></property></widget></item><item row="2" column="1"><widget class="QComboBox" name="kcfg_otherApps"><item><property name="text"><string>Leave them behind</string></property></item><item><property name="text"><string>Move to an unused workspace</string></property></item></widget></item>
+<item row="3" column="0"><widget class="QLabel" name="l3"><property name="text"><string>Gap between windows:</string></property></widget></item><item row="3" column="1"><widget class="QSpinBox" name="kcfg_gap"><property name="suffix"><string> px</string></property><property name="minimum"><number>0</number></property><property name="maximum"><number>100</number></property></widget></item>
+<item row="4" column="0"><widget class="QLabel" name="l4"><property name="text"><string>First window share:</string></property></widget></item><item row="4" column="1"><widget class="QSpinBox" name="kcfg_splitPercent"><property name="suffix"><string> %</string></property><property name="minimum"><number>20</number></property><property name="maximum"><number>80</number></property></widget></item>
+<item row="5" column="0"><widget class="QLabel" name="l5"><property name="text"><string>Never tile (app classes, comma separated):</string></property></widget></item><item row="5" column="1"><widget class="QLineEdit" name="kcfg_neverTile"/></item>
+</layout>
+</widget>
+</ui>

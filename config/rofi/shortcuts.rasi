@@ -1,0 +1,8 @@
+/* The shortcut list: the search look, wider, with aligned columns. */
+@import "spotlight.rasi"
+window { width: 1300px; }
+entry { placeholder: "Search shortcuts"; }
+listview { lines: 14; }
+element { padding: 7px 12px; }
+element-icon { enabled: false; }
+element-text { font: "DejaVu Sans Mono 13"; }

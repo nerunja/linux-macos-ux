@@ -1,0 +1,14 @@
+{
+  "KPackageStructure": "KWin/Script",
+  "KPlugin": {
+    "Id": "lmux-tiling",
+    "Name": "Dwindle Tiling",
+    "Description": "Tile every app, or only the current app's windows",
+    "Icon": "preferences-system-windows-script-test",
+    "License": "MIT",
+    "Version": "0.1"
+  },
+  "X-KDE-ConfigModule": "kwin/effects/configs/kcm_kwin4_genericscripted",
+  "X-Plasma-API": "javascript",
+  "X-Plasma-MainScript": "code/main.js"
+}

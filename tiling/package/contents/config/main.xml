@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<kcfg xmlns="http://www.kde.org/standards/kcfg/1.0"
+      xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+      xsi:schemaLocation="http://www.kde.org/standards/kcfg/1.0 http://www.kde.org/standards/kcfg/1.0/kcfg.xsd">
+  <kcfgfile name=""/>
+  <group name="">
+    <!-- 0 off until toggled, 1 all apps, 2 per workspace -->
+    <entry name="loginMode" type="Int"><default>0</default></entry>
+    <entry name="workspaceModes" type="String"><default>off,off,off,off</default></entry>
+    <!-- 0 leave behind, 1 move to an unused workspace -->
+    <entry name="otherApps" type="Int"><default>0</default></entry>
+    <entry name="gap" type="Int"><default>8</default></entry>
+    <entry name="splitPercent" type="Int"><default>50</default></entry>
+    <entry name="neverTile" type="String"><default>plank,xfce4-panel,xfdesktop,rofi,systemsettings</default></entry>
+  </group>
+</kcfg>
