@@ -79,12 +79,13 @@ def take(key, action):
     return k
 
 
-def entry(name, title, command, shortcut="none"):
-    """The service only runs what has an entry of its own, marked as executable."""
+def entry(name, title, command):
+    """The service only runs what has an entry of its own, marked as executable. Its default is no key: the service does not
+    store a key that is the default, and then forgets the entry at the next login."""
     os.makedirs(ENTRIES, exist_ok=True)
     path = f"{ENTRIES}/{name}"
     with open(path, "w", encoding="utf-8") as f:
-        f.write(f"[Desktop Entry]\nType=Application\nName={title}\nExec={command}\nNoDisplay=true\nX-KDE-Shortcuts={shortcut}\n")
+        f.write(f"[Desktop Entry]\nType=Application\nName={title}\nExec={command}\nNoDisplay=true\nX-KDE-Shortcuts=none\n")
     os.chmod(path, 0o755)
     action = [name, "_launch", title, title]
     call("doRegister", "(as)", action)
@@ -96,8 +97,7 @@ def key(shortcut, command):
     title = next((n for c, n in known.items() if command.endswith("/" + c)), command)
     order = [m for m in MODIFIERS if f"<{m}>" in shortcut] + [re.sub(r"<\w+>", "", shortcut)]
     name = "lmux-key-" + "-".join(order).lower() + ".desktop"
-    text = "+".join({"Super": "Meta", "Escape": "Esc", "space": "Space", "period": "."}.get(o, o.upper() if len(o) == 1 else o) for o in order)
-    action = entry(name, title, command, text)
+    action = entry(name, title, command)
     own(action, [[take(shortcut, action), 0, 0, 0]])
 
 
@@ -128,7 +128,7 @@ if __name__ == "__main__":
     if what not in ("key", "kwin", "entry", "undo"):
         sys.exit(__doc__)
     if what == "entry":  # name, title, command: something other parts here start by name
-        a = entry(*rest, "Meta+F35")  # an entry without a key is forgotten at the next login; no keyboard has this one
+        a = entry(*rest)  # without a key it would be forgotten too, so it gets one that no keyboard has
         own(a, [[code("<Super>F35"), 0, 0, 0]])
     else:
         {"key": key, "kwin": kwin, "undo": undo}[what](*rest)
