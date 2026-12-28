@@ -140,6 +140,11 @@ Decide where an app opens, how big, and whether it is tiled.
 </tr>
 </table>
 
+> [!WARNING]
+> **One window stays on top of everything, and switching windows seems broken?** That window is in the scratchpad.
+> **Super+Shift+S** puts the current window there, and it is easy to press by mistake: on Windows it takes a screenshot.
+> Click the window and press **Super+Shift+S** again to take it out. A message tells you each time a window goes in or out.
+
 ## Find anything, do anything
 
 <table>

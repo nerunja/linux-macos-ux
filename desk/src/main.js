@@ -53,11 +53,16 @@ function release() {
     w.desktops = [workspace.currentDesktop];
 }
 
+function covered() { // only a fullscreen window in use goes above it
+    var a = workspace.activeWindow;
+    return !!a && a !== pad.window && a.fullScreen && a.output === pad.window.output;
+}
+
 function toggle() {
     if (!pad) {
         callDBus("org.kde.kglobalaccel", "/component/lmux_scratchpad_desktop",
             "org.kde.kglobalaccel.Component", "invokeShortcut", "_launch");
-    } else if (pad.window.minimized || !pad.window.active) {
+    } else if (pad.window.minimized || covered()) {
         pad.window.minimized = false;
         workspace.activeWindow = pad.window;
     } else {
@@ -65,11 +70,23 @@ function toggle() {
     }
 }
 
+// The portal is the one way to a message whose arguments a KWin script can send.
+// The window's name goes in the title, which is never read as markup.
+function tell(w, text) {
+    callDBus("org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop", "org.freedesktop.portal.Notification",
+        "AddNotification", "lmux-scratchpad", { title: String(w.caption) || "Window", body: text });
+}
+
 function sendOrReturn() {
     var w = workspace.activeWindow;
     if (!w || !w.normalWindow) return;
-    if (pad && pad.window === w) release();
-    else take(w);
+    if (pad && pad.window === w) {
+        release();
+        tell(w, "Out of the scratchpad: a normal window again.");
+    } else {
+        take(w);
+        tell(w, "Now in the scratchpad: it stays above all other windows, on every workspace. Press Super+Shift+S to take it out.");
+    }
 }
 
 function carry(index) {
@@ -80,6 +97,13 @@ function carry(index) {
     if (w && w.normalWindow) workspace.activeWindow = w;
 }
 
+function report() { // for bin/quick-settings
+    var w = pad && pad.window;
+    callDBus("org.lmux.Status", "/", "org.lmux.Status", "Report", "scratchpad", JSON.stringify(
+        w ? { app: String(w.resourceClass).toLowerCase(), title: String(w.caption), hidden: w.minimized } : null));
+}
+
+registerShortcut("lmux Status Scratchpad", "Scratchpad: tell quick settings what is in it", "", report);
 registerShortcut("lmux Scratchpad", "Scratchpad: show or hide", "Meta+S", toggle);
 registerShortcut("lmux Scratchpad Send", "Scratchpad: put this window in, or take it out", "Meta+Shift+S", sendOrReturn);
 // With Shift held, KDE matches the symbol on the key, not the digit (US layout).

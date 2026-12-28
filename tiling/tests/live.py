@@ -216,7 +216,10 @@ def real_keys(s):
     press("Super_L"); assert os.path.exists(menu), "menu did not open on a Super tap"
 
 def scratchpad(s):
-    middle = [320, 200, 960, 600]
+    middle = [320, 200, 960, 600]; heard = s.dir + "/heard"; open(heard, "w").close()
+    s.start(["/usr/bin/python3", HERE + "/portal.py"], s.env, stdout=open(heard, "w"))
+    s.until(lambda: "ready" in open(heard).read(), "stand-in portal")
+    said = lambda: [[m[0], m[1].split(":")[0]] for m in map(json.loads, open(heard).read().splitlines()[1:])]
     s.open("AppA", "a1"); s.open("AppB", "b1", "max"); s.tiled("a1", "b1")
     hidden = lambda t: s.state()[t]["min"]
     s.press("Super_L", "s"); s.until(lambda: "pad" in s.state(), "scratchpad to start"); time.sleep(.6)
@@ -224,9 +227,16 @@ def scratchpad(s):
     s.press("Super_L", "s"); assert hidden("pad"); s.js("workspace.currentDesktop=workspace.desktops[2]")
     s.press("Super_L", "s"); assert not hidden("pad") and s.js("return win('pad').onAllDesktops && win('pad').keepAbove")
     s.js("workspace.currentDesktop=workspace.desktops[0]")
+    s.focus("b1"); s.press("Super_L", "s"); assert hidden("pad") and active(s) == "b1"   # hides from any window
+    s.press("Super_L", "s"); assert not hidden("pad") and active(s) == "pad"
+    s.focus("b1"); s.do("b1", "w.fullScreen=true"); s.press("Super_L", "s"); assert not hidden("pad") and active(s) == "pad"   # was covered
+    s.focus("b1"); s.do("b1", "w.fullScreen=false")
     s.focus("b1"); s.press("Super_L", "Shift_L", "s"); time.sleep(.3)   # swap b1 in; the terminal becomes a normal window
     assert s.state()["b1"]["g"] == middle, s.state()["b1"]; s.tiled("a1", "pad")
+    s.until(lambda: said()[-1:] == [["b1", "Now in the scratchpad"]], "message about the scratchpad")
     s.press("Super_L", "Shift_L", "s"); s.tiled("a1", "b1", "pad")      # and back out
+    s.until(lambda: said()[-1:] == [["b1", "Out of the scratchpad"]], "message about leaving the scratchpad")
+    assert len(said()) == 2, said()   # Super+S alone says nothing
     s.key("Tile Off"); s.key("Tile Off"); assert s.state()["b1"]["m"] == 3, s.state()["b1"]
     s.focus("a1"); s.press("Super_L", "Shift_L", "s"); s.close("a1")
     s.js("win('pad').closeWindow()"); s.until(lambda: "pad" not in s.state(), "pad to close")

@@ -217,8 +217,14 @@ function raiseApp(desktop, app) {
     if (active && appOf(active) === app) workspace.raiseWindow(active);
 }
 
-function setScope(scope, others) {
-    var desktop = workspace.currentDesktop, s = space(desktop), w = workspace.activeWindow;
+// The window in use, also while a panel of ours has the keyboard.
+function front() {
+    var d = workspace.currentDesktop;
+    return workspace.stackingOrder.filter(function (w) { return tileable(w) && !w.minimized && onDesktop(w, d); }).pop();
+}
+
+function setScope(scope, others, window) {
+    var desktop = workspace.currentDesktop, s = space(desktop), w = window || workspace.activeWindow;
     var app = w && tileable(w) ? appOf(w) : "";
     if (scope === "app" && s.scope !== "app" && !app) return;
     var turnOff = scope === s.scope && (scope !== "app" || !app || app === s.app);
@@ -437,6 +443,14 @@ registerShortcut("lmux Tile App", "Tiling: current app only", "Meta+Alt+C", func
 registerShortcut("lmux Tile App Alternate", "Tiling: current app only, other apps handled the other way", "Meta+Alt+Shift+C",
     function () { setScope("app", othersDefault === "move" ? "leave" : "move"); });
 registerShortcut("lmux Tile Off", "Tiling: off", "Meta+Alt+O", function () { setScope("off"); });
+function report() { // for bin/quick-settings
+    var s = space(workspace.currentDesktop), w = front();
+    callDBus("org.lmux.Status", "/", "org.lmux.Status", "Report", "tiling",
+        JSON.stringify({ scope: s.scope, app: s.app, front: w ? appOf(w) : "" }));
+}
+registerShortcut("lmux Status Tiling", "Tiling: tell quick settings the mode", "", report);
+registerShortcut("lmux Tile Front App", "Tiling: only the app of the front window", "", // for bin/quick-settings
+    function () { var w = front(); if (w) setScope("app", othersDefault, w); });
 registerShortcut("lmux Retile", "Tiling: arrange again", "", function () { // for bin/workspace, once it has placed windows
     members(workspace.currentDesktop).forEach(function (w) { if (w.maximizeMode !== 0) w.setMaximize(false, false); });
     sync();

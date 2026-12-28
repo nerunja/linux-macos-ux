@@ -107,6 +107,23 @@ def quick_settings(s):
     s.until(lambda: p.poll() is not None, "panel to close")
     p = begin(s, "quick-settings", wait=2); begin(s, "quick-settings"); assert p.poll() is not None    # the key closes it
     p = begin(s, "quick-settings", wait=2); s.focus("a1"); time.sleep(.6); assert p.poll() is not None  # so does leaving it
+    status = lambda: cmd(s, "quick-settings", "--status").split("\n")
+    assert status() == ["Tiling: off", "Scratchpad: empty"], status()
+    s.key("Tile All"); assert status()[0] == "Tiling: all apps", status()
+    s.key("Tile App"); assert status()[0] == "Tiling: only AppA", status(); s.key("Tile Off")
+    s.press("Super_L", "Shift_L", "s"); assert status()[1] == "Scratchpad: a1 (showing)", status()
+    s.press("Super_L", "s"); assert status()[1] == "Scratchpad: a1 (hidden)", status()
+    s.press("Super_L", "s"); s.press("Super_L", "Shift_L", "s"); s.open("AppB", "b1"); s.focus("a1")
+    p = begin(s, "quick-settings", wait=2.5); shot(s, "quick-settings-status")
+    g = s.state()["Quick settings"]["g"]
+    for x, want in (.59, "all apps"), (.59, "all apps"), (.84, "only AppA"), (.335, "off"):   # the second click keeps it
+        mouse(s, "--click", int(g[0] + g[2] * x), int(g[1] + g[3] * .567)); shot(s, "quick-settings-tiling")
+        assert status()[0] == "Tiling: " + want and p.poll() is None, (want, status(), g)
+    s.press("Escape"); s.focus("a1"); s.press("Super_L", "Shift_L", "s")
+    p = begin(s, "quick-settings", wait=2.5); g = s.state()["Quick settings"]["g"]
+    press = lambda: mouse(s, "--click", int(g[0] + g[2] * .59), int(g[1] + g[3] * .668))
+    press(); shot(s, "quick-settings-pad"); assert status()[1] == "Scratchpad: a1 (hidden)" and p.poll() is None, (status(), g)
+    press(); s.until(lambda: p.poll() is not None, "panel to close"); assert status()[1] == "Scratchpad: a1 (showing)", status()
     assert not errors(s), errors(s)
 
 def focus(s):

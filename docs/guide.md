@@ -64,11 +64,14 @@ a strip at an edge of the screen; click one to bring it in. Switching by Alt+Tab
 
 | Keys | Action |
 |---|---|
-| Super+S | Show or hide the scratchpad; the first press opens a terminal in it |
+| Super+S | Show or hide the scratchpad, whichever window is active; the first press opens a terminal in it |
 | Super+Shift+S | Put the current window in the scratchpad, or take it out |
 | Super+1 to 4 | Go to a workspace |
 | Super+Shift+1 to 4 | Go there and take the current window |
 | Super+K | Searchable list of all shortcuts (`bin/shortcuts --print` for the terminal) |
+
+A window in the scratchpad stays above all others, on every workspace, so windows you switch to can open behind it.
+If you put one there by mistake, click it and press Super+Shift+S again. A message says when a window goes in or out.
 
 The scratchpad holds one window. Super+Shift+number assumes a US keyboard layout. If KWin restarts, a scratchpad
 terminal is picked up again; any other window stays on all workspaces and above others until changed by hand
@@ -162,7 +165,9 @@ shows the result.
 
 Super+Esc opens volume, sound output, brightness of the laptop's own screen, Wi-Fi, Bluetooth, do not disturb, night
 light and its warmth, the switches for this project's features, and lock, sleep, log out, restart and shut down. The
-last three ask for a second click.
+last three ask for a second click. The Tiling buttons set how the current workspace is tiled: off, all apps, or only
+the app you were in. The button below shows or hides the scratchpad, or opens a terminal in an empty one;
+showing it closes the panel. `bin/quick-settings --status` prints both.
 
 Super+Shift+F turns focus mode on or off: it dims every window but the current one and holds back notifications. Change
 how dark under [Settings](#settings) > Window effects > Dim Inactive.

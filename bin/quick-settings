@@ -1,5 +1,7 @@
 #!/usr/bin/python3
-"""Sound, network, night light, desktop switches and power in one small window. Esc closes it."""
+"""Sound, network, night light, desktop switches and power in one small window. Esc closes it.
+It also says how this workspace is tiled and what is in the scratchpad; --status prints only that."""
+import json
 import glob
 import os
 import re
@@ -7,7 +9,7 @@ import sys
 import threading
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"))
 import lmux  # noqa: E402
-from gi.repository import Gdk, GLib, Gtk  # noqa: E402
+from gi.repository import Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
 
 run = lmux.run
 
@@ -86,6 +88,61 @@ def stage_on():
     return "IsViewable" in run("xwininfo", "-name", "lmux-stage")
 
 
+STATUS = "org.lmux.Status"
+
+
+def app_name(cls):
+    info = lmux.app_for([cls])
+    return info.get_display_name() if info else cls
+
+
+def describe(kind, data):
+    """(label, what it says) for a report of the tiling or scratchpad script."""
+    if kind == "tiling":
+        if data["scope"] == "app":
+            return "Tiling", f"only {app_name(data['app'])}" if data["app"] else "one app, none chosen yet"
+        return "Tiling", {"all": "all apps", "off": "off"}[data["scope"]]
+    if not data:
+        return "Scratchpad", "empty"
+    name = "Terminal" if data["app"] == "lmux-scratchpad" else data["title"] or app_name(data["app"])
+    return "Scratchpad", f"{name} ({'hidden' if data['hidden'] else 'showing'})"
+
+
+def ask_scripts(told):
+    """Have both KWin scripts report; told(kind, data) runs for each that answers."""
+    info = Gio.DBusNodeInfo.new_for_xml(f'<node><interface name="{STATUS}"><method name="Report">'
+                                        '<arg type="s" direction="in"/><arg type="s" direction="in"/></method></interface></node>')
+
+    def report(_bus, _sender, _path, _interface, _method, args, call):
+        call.return_value(None)
+        kind, data = args.unpack()
+        told(kind, json.loads(data))
+
+    def ready(*_):
+        for name in "Tiling", "Scratchpad":
+            lmux.kwin_action("lmux Status " + name)
+
+    bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+    bus.register_object_with_closures2("/", info.interfaces[0], report, None, None)
+    Gio.bus_own_name_on_connection(bus, STATUS, Gio.BusNameOwnerFlags.REPLACE | Gio.BusNameOwnerFlags.ALLOW_REPLACEMENT, ready, None)
+
+
+def print_status():
+    loop, got = GLib.MainLoop(), {}
+
+    def told(kind, data):
+        got[kind] = describe(kind, data)
+        if len(got) == 2:
+            loop.quit()
+
+    ask_scripts(told)
+    GLib.timeout_add(1500, loop.quit)
+    loop.run()
+    for kind in "tiling", "scratchpad":
+        if kind in got:
+            print(": ".join(got[kind]))
+
+
 # label, icon, state (None: not available), change
 SWITCHES = [
     ("Wi-Fi", "network-wireless", lambda: {"enabled": True, "disabled": False}.get(run("nmcli", "radio", "wifi")),
@@ -133,6 +190,7 @@ class Panel(Gtk.Window):
         self.sound()
         self.screen_light()
         self.switches()
+        self.status()
         self.row([self.button(t, None, lambda _, c=c: self.leave(c)) for t, c in MORE if GLib.find_program_in_path(c[0])])
         self.power()
         self.connect("key-press-event", lambda _, e: e.keyval == Gdk.KEY_Escape and Gtk.main_quit())
@@ -232,6 +290,66 @@ class Panel(Gtk.Window):
         for c in self.warm.get_children():
             c.show()
 
+    def status(self):
+        """A line of buttons each, shown once the KWin script has answered."""
+        rows, choices = {}, []
+        for kind in "tiling", "scratchpad":
+            r = Gtk.Box(spacing=12)
+            name = Gtk.Label(xalign=0, width_chars=11)
+            r.pack_start(name, False, False, 0)
+            value = Gtk.Box(spacing=8, homogeneous=True)
+            does = [lambda b, a=a: self.tile(b, a) for a in ("Tile Off", "Tile All", "Tile Front App")] \
+                if kind == "tiling" else [self.scratchpad]
+            for do in does:
+                b = self.button("", None, do)
+                b.get_child().set_ellipsize(Pango.EllipsizeMode.END)
+                b.get_child().set_max_width_chars(10 if kind == "tiling" else 30)
+                value.add(b)
+                choices.append(b)
+            r.pack_start(value, True, True, 0)
+            self.box.add(r)
+            r.set_no_show_all(True)
+            rows[kind] = r, name
+
+        def told(kind, data):
+            r, name = rows[kind]
+            text = describe(kind, data)
+            name.set_text(text[0])
+            if kind == "tiling":
+                app = data["app"] if data["scope"] == "app" else data["front"]
+                only = f"Only {app_name(app)}" if app else "One app"
+                for b, label, scope in zip(choices, ("Off", "All apps", only), ("off", "all", "app")):
+                    b.set_label(label)
+                    b.set_tooltip_text(label)
+                    b.on = scope == data["scope"]
+                    b.set_sensitive(b.on or scope != "app" or bool(app))
+                    self.paint(b)
+                    b.show()
+            else:
+                b = choices[3]
+                b.on = bool(data) and not data["hidden"]
+                what = text[1].rsplit(" (", 1)[0]
+                b.set_label(f"{'Hide' if b.on else 'Show'} {what}" if data else "Open a terminal")
+                self.paint(b)
+                b.show()
+            name.show()
+            b.get_parent().show()
+            r.show()
+
+        ask_scripts(told)
+
+    def tile(self, b, action):
+        if not b.on:  # the script's actions would turn the mode in use off again
+            lmux.kwin_action("lmux " + action)
+            lmux.kwin_action("lmux Status Tiling")
+
+    def scratchpad(self, b):
+        lmux.kwin_action("lmux Scratchpad")
+        if b.on:  # it was showing, so now it is hidden
+            lmux.kwin_action("lmux Status Scratchpad")
+        else:  # make way for the window that comes up
+            Gtk.main_quit()
+
     def paint(self, b):
         (b.get_style_context().add_class if b.on else b.get_style_context().remove_class)("on")
 
@@ -274,6 +392,9 @@ class Panel(Gtk.Window):
 
 
 if __name__ == "__main__":
+    if "--status" in sys.argv:
+        print_status()
+        sys.exit()
     lock = lmux.only_one("quick-settings")
     if not lock:  # the key closes it again
         lmux.stop_other("quick-settings")
