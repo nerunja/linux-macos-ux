@@ -17,6 +17,7 @@ mkdir -p "$root/DEBIAN" "$lib" "$doc" "$root/usr/bin" "$out"
 git -C "$repo" archive "${LMUX_TREE:-HEAD}" | tar xf - -C "$lib"
 install -m755 "$lib/packaging/$name" "$root/usr/bin/$name"
 mv "$lib/README.md" "$lib/docs/guide.md" "$doc/"
+mv "$lib/LICENSE" "$doc/copyright"
 rm -rf "$lib/docs" "$lib/packaging" "$lib/.gitignore" "$lib"/*/tests
 
 XDG_DATA_HOME="$tmp/data" "$lib/answers/install.sh" >/dev/null
@@ -81,10 +82,6 @@ if [ "$1" = remove ]; then
 fi
 P
 chmod 755 "$root/DEBIAN/postinst" "$root/DEBIAN/prerm"
-cat > "$doc/copyright" <<C
-Copyright: $(git -C "$repo" log -1 --format=%ad --date=format:%Y) ${who%% <*}
-License: the KWin scripts are marked MIT; no licence has been chosen for the rest yet.
-C
 printf '%s (%s) unstable; urgency=medium\n\n  * See the release notes of v%s.\n\n -- %s  %s\n' "$name" "$version" "$version" "$who" \
   "$(date -Rud "@$SOURCE_DATE_EPOCH")" | gzip -9n > "$doc/changelog.gz"
 (cd "$root" && find usr -type f -print0 | sort -z | xargs -0 md5sum > DEBIAN/md5sums)

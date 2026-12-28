@@ -404,3 +404,7 @@ manager is the same KWin that this project uses on Xfce. The keys and features a
 | Mac look | Also switches Plasma's colours between light and dark |
 | Quick Look | In Dolphin it is in the right-click menu; Space works in Thunar |
 | Scratchpad | Konsole if you have it, else Xfce's terminal |
+
+## License
+
+[MIT](LICENSE). The WhiteSur theme, which the Mac look downloads, is a separate project with its own license.
