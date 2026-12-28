@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Drive the tiling script in a real KWin on a private X display and D-Bus session.
-Usage: live.py [scenario ...]   (each scenario gets its own KWin)"""
+Usage: live.py [--wayland] [scenario ...]   (each scenario gets its own KWin)
+--wayland uses kwin_wayland on a virtual screen, and leaves out what needs a real mouse or keyboard."""
 import fcntl, json, os, re, shutil, signal, subprocess, sys, tempfile, time
 from concurrent.futures import ThreadPoolExecutor
 HERE = os.path.dirname(os.path.abspath(__file__))
+WAYLAND = "--wayland" in sys.argv
 KGA = "/usr/lib/x86_64-linux-gnu/libexec/kglobalacceld"
 
 class Session:
@@ -20,6 +22,8 @@ class Session:
         keys = "\n".join(f"{k}={v}" for k, v in config.items())
         open(cfg + "/kwinrc", "w").write(
             f"[Plugins]\nlmux-tilingEnabled=true\nlmux-deskEnabled=true\nlmux-stageEnabled=true\nlmux-snapbarEnabled=true\n[Desktops]\nNumber=4\n[Script-lmux-tiling]\n{keys}\n")
+        if WAYLAND:
+            return self.wayland(cfg, data, run)
         turn = open(os.path.join(tempfile.gettempdir(), f"lmux-tests-{os.getuid()}.lock"), "w")
         fcntl.flock(turn, fcntl.LOCK_EX)  # displays started together can clash over a number
         r, w = os.pipe()
@@ -42,6 +46,23 @@ class Session:
         self.kwin = self.start(["kwin_x11"], self.env, stdout=open(self.log, "w"), stderr=subprocess.STDOUT)
         self.until(lambda: "lmux Tile All" in self.shortcuts(), "tiling script to load", 25)
 
+    def wayland(self, cfg, data, run):
+        self.env = {k: v for k, v in os.environ.items() if not re.match("KDE|QT_|SESSION_|WAYLAND|DISPLAY|DBUS|XAUTH", k)}
+        self.env.update(HOME=self.dir, XDG_CONFIG_HOME=cfg, XDG_DATA_HOME=data, XDG_CACHE_HOME=self.dir + "/cache", XDG_RUNTIME_DIR=run,
+                        XDG_SESSION_TYPE="wayland", XDG_CURRENT_DESKTOP="KDE", KDE_FULL_SESSION="true", KDE_SESSION_VERSION="6",
+                        LIBGL_ALWAYS_SOFTWARE="1", GDK_BACKEND="wayland", NO_AT_BRIDGE="1",
+                        QT_LOGGING_RULES="js.debug=true;kwin_scripting.debug=true", QT_FORCE_STDERR_LOGGING="1")
+        out = subprocess.Popen(["dbus-daemon", "--session", "--nofork", "--print-address=1"], env=self.env,
+                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+        self.procs.append(out)
+        self.env["DBUS_SESSION_BUS_ADDRESS"] = out.stdout.readline().strip()
+        self.log = self.dir + "/kwin.log"
+        self.kwin = self.start(["kwin_wayland", "--virtual", "--width", "1600", "--height", "1000", "--socket", "lmux-test", "--no-lockscreen"],
+                               self.env, stdout=open(self.log, "w"), stderr=subprocess.STDOUT)
+        self.env["WAYLAND_DISPLAY"] = "lmux-test"
+        self.until(lambda: "lmux Tile All" in self.shortcuts(), "tiling script to load", 25)
+        subprocess.run([HERE + "/../../desk/service.sh", f"/usr/bin/python3 {HERE}/client.py lmux-scratchpad pad"], env=self.env, check=True)
+
     def start(self, cmd, env, **kw):
         kw.setdefault("stdout", subprocess.DEVNULL); kw.setdefault("stderr", subprocess.DEVNULL)
         p = subprocess.Popen(cmd, env=env, **kw); self.procs.append(p); return p
@@ -54,6 +75,8 @@ class Session:
         return self.bus("org.kde.kglobalaccel", "/component/kwin", "org.kde.kglobalaccel.Component", "shortcutNames")
 
     def press(self, *keys):
+        if WAYLAND:  # programs cannot press keys there
+            return self.key({"s": "Scratchpad", "Shift_L s": "Scratchpad Send", "a": "Stage Manager"}[" ".join(keys[1:])]) or time.sleep(1)
         subprocess.run(["/usr/bin/python3", HERE + "/press.py", *keys], env=self.env, check=True); time.sleep(1)
 
     def key(self, name):
@@ -78,10 +101,10 @@ class Session:
             v = f()
             if v: return v
             time.sleep(.1)
-        raise AssertionError(f"timed out waiting for {what}\nXvfb: {self.procs[0].poll()} {open(self.dir + '/xvfb.log').read()[-600:]}\n" + open(self.log).read()[-1500:])
+        raise AssertionError(f"timed out waiting for {what}\n" + ("" if WAYLAND else f"Xvfb: {self.procs[0].poll()} {open(self.dir + '/xvfb.log').read()[-600:]}\n") + open(self.log).read()[-1500:])
 
     def state(self):
-        ws = self.js("return workspace.windowList().filter(function(w){return w.normalWindow||w.dialog}).map(function(w){"
+        ws = self.js("return workspace.windowList().filter(function(w){return (w.normalWindow||w.dialog)&&!/^lmux-/.test(w.caption)}).map(function(w){"
                      "var g=w.frameGeometry;return {t:w.caption,g:[g.x,g.y,g.width,g.height],"
                      "d:workspace.desktops.indexOf(w.desktops[0]),m:w.maximizeMode,min:w.minimized}})")
         return {w["t"]: w for w in ws}
@@ -330,6 +353,8 @@ SCENARIOS = {"all_apps": (all_apps, {}), "controls": (controls, {}), "app_leave"
     "login_all": (login_all, {"loginMode": 1, "gap": 20, "neverTile": "never"}),
     "login_per": (login_per, {"loginMode": 2, "workspaceModes": "off,all,app,off"})}
 
+REAL = ("real_keys", "stage", "stage_quit", "stage_settings", "stage_places", "workspace_keys")
+
 def run(name):
     f, config = SCENARIOS[name]; s = Session.__new__(Session); s.procs = []; t = time.time(); err = None
     try:
@@ -341,7 +366,7 @@ def run(name):
     return name, "\n".join(x for x in (err, ended) if x) or None, time.time() - t
 
 if __name__ == "__main__":
-    names = sys.argv[1:] or list(SCENARIOS)
+    names = [a for a in sys.argv[1:] if a != "--wayland"] or [n for n in SCENARIOS if not WAYLAND or n not in REAL]
     with ThreadPoolExecutor(3) as ex: results = list(ex.map(run, names))
     for n, err, t in results: print(f"{'FAIL' if err else 'ok  '} {n} ({t:.0f}s)" + (f"\n{err}" if err else ""))
     sys.exit(any(e for _, e, _ in results))

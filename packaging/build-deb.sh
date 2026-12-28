@@ -27,6 +27,9 @@ strip --strip-unneeded "$lib/answers/built/answers.so"
 # The same packages setup.sh asks for, without those only needed to build.
 depends="$(sed -n '/^packages=(/,/^)/p' "$lib/setup.sh" | grep -vE '^ *#|[()]' | xargs | sed 's/ /, /g')"
 building="$(sed -n 's/^building=(\(.*\))$/\1/p' "$lib/setup.sh" | sed 's/ /, /g')"
+# Each desktop brings its own half of these, so that neither pulls in the other.
+depends="${depends/kwin-x11/kwin-x11 | kwin-wayland}"
+plasma="$(sed -n '/^plasma_packages=(/,/^)/p' "$lib/setup.sh" | grep -vE '[()]$' | xargs -n1 | grep -vxFf <(tr -d ' ' <<< "$depends" | tr ',' '\n') | xargs | sed 's/ /, /g')"
 who="$(git -C "$repo" log -1 --format='%an <%ae>')"
 cat > "$root/DEBIAN/control" <<C
 Package: $name
@@ -36,13 +39,14 @@ Maintainer: $who
 Installed-Size: $(du -sk "$root/usr" | cut -f1)
 Section: x11
 Priority: optional
-Depends: libc6, libcairo2, libglib2.0-0t64, python3, xfce4-session, xfconf, xfwm4, thunar, systemd, $depends
-Recommends: plank, git, xz-utils, xfce4-terminal, xfce4-whiskermenu-plugin
-Suggests: $building
-Description: macOS-, Windows- and Hyprland-style window features for Xubuntu
+Depends: libc6, libcairo2, libglib2.0-0t64, python3, xfce4-session | plasma-workspace, xfconf | plasma-workspace, xfwm4 | kwin-wayland, thunar | dolphin | plasma-workspace, systemd, $depends
+Recommends: plank | crystal-dock, git, xz-utils, xfce4-terminal | konsole, xfce4-whiskermenu-plugin | plasma-workspace
+Suggests: $plasma, $building
+Description: macOS-, Windows- and Hyprland-style window features for Xfce and Plasma
  Hot corners, tiling, snap layouts, Stage Manager, search, clipboard history,
- saved workspaces, Quick Look, screenshots, a dock and more. Xfce keeps the
- panels and menu, and KWin manages the windows.
+ saved workspaces, Quick Look, screenshots, a dock and more. On Xubuntu,
+ Xfce keeps the panels and menu, and KWin manages the windows. It also works
+ in KDE Plasma's Wayland session.
  .
  Installing changes nothing on your desktop. Then run, as yourself:
  linux-macos-ux setup
@@ -67,6 +71,11 @@ if [ "$1" = remove ]; then
       echo "linux-macos-ux: ${user%%/*} still uses it. Their next login goes back to xfwm4, but the keys stay behind and do nothing." >&2
       echo "  To clean up: install it again, run 'linux-macos-ux undo' as ${user%%/*}, then remove it." >&2
     fi
+  done
+  for f in /home/*/.config/linux-macos-ux/plasma; do
+    [ -e "$f" ] || continue
+    user="${f#/home/}"
+    echo "linux-macos-ux: ${user%%/*} still uses it in Plasma. To clean up: install it again, run 'linux-macos-ux undo' there, then remove it." >&2
   done
 fi
 P
