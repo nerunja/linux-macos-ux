@@ -33,7 +33,10 @@ gtk_=(--file "$cfg/gtk-3.0/settings.ini" --group Settings --key gtk-theme-name)
 interface=(org.gnome.desktop.interface gtk-theme)
 getx() {
   case "$1" in
-    colours) kreadconfig6 "${colours_[@]}" ;;
+    colours) # Plasma moves the name to its own defaults at login
+      local c; c="$(kreadconfig6 "${colours_[@]}")"
+      [ -n "$c" ] || c="$(kreadconfig6 --file "$cfg/kdedefaults/kdeglobals" --group General --key ColorScheme)"
+      echo "${c:-BreezeLight}" ;;
     icons) kreadconfig6 --file kdeglobals --group Icons --key Theme ;;
     gtk) kreadconfig6 "${gtk_[@]}" ;;
     *) xfconf-query -c xsettings -p "$1" 2>/dev/null || true ;;
@@ -41,7 +44,14 @@ getx() {
 }
 setx() { # setting, value    an empty value goes back to the system's own
   case "$1" in
-    colours) plasma-apply-colorscheme "${2:-BreezeLight}" >/dev/null 2>&1; [ -n "$2" ] || kwriteconfig6 "${colours_[@]}" --delete "" ;;
+    colours)
+      local c="${2:-BreezeLight}" other=BreezeDark
+      [ "$c" != BreezeDark ] || other=BreezeLight
+      # it does nothing when it believes the scheme is set, which after a new login can be wrong
+      if plasma-apply-colorscheme "$c" 2>/dev/null | grep -q already; then
+        plasma-apply-colorscheme "$other" >/dev/null 2>&1; plasma-apply-colorscheme "$c" >/dev/null 2>&1
+      fi
+      kwriteconfig6 "${colours_[@]}" "$c" ;;
     icons) "$(echo /usr/lib/*/libexec/plasma-changeicons)" "${2:-breeze}" >/dev/null 2>&1 ;;
     gtk)
       if [ -n "$2" ]; then mkdir -p "$cfg/gtk-3.0"; kwriteconfig6 "${gtk_[@]}" "$2"; else kwriteconfig6 "${gtk_[@]}" --delete ""; fi
