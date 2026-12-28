@@ -20,7 +20,7 @@ if [ "$wm" = kwin ] && command -v kwin_x11 >/dev/null; then
   echo "start-wm: kwin_x11 failed ($rc), using xfwm4" >&2
   systemctl --user stop plasma-kglobalaccel.service 2>/dev/null
   # xfwm4 copies KWin's workspace count when it takes over, so put ours back.
-  [ -n "$workspaces" ] && (sleep 3; xfconf-query -c xfwm4 -p /general/workspace_count -s "$workspaces") &
+  [ -n "$workspaces" ] && (sleep 3; xfconf-query -c xfwm4 -p /general/workspace_count -n -t int -s "$workspaces") &
 fi
 "$menu" xfce || true
 exec xfwm4 --replace

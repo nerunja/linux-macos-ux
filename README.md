@@ -26,29 +26,34 @@ Built and used on Ubuntu 26.04 with Xfce 4.20 and KWin 6.6, on one screen.
 
 ## Setup
 
+On a new Xubuntu 26.04, open a terminal on the desktop:
+
 ```bash
-sudo apt install --no-install-recommends kwin-x11 kwin-style-aurorae kwin-style-breeze systemsettings \
-  libkf6config-bin milou qml6-module-org-kde-kcmutils qml6-module-org-kde-kitemmodels \
-  qml6-module-org-kde-newstuff qml6-module-qtquick-dialogs rofi
-scripts/backup.sh              # save current settings outside the repo
-scripts/trial-kwin.sh          # set corners and workspaces, then try KWin; press Enter to keep it
-scripts/configure-shortcuts.sh # needs KWin running
-scripts/setup-search.sh        # Super+Space and Super+K
-tiling/install.sh
-desk/install.sh
-stage/install.sh
-snapbar/install.sh
-answers/install.sh             # sums in the search; also needs gcc, libglib2.0-dev and libcairo2-dev
-scripts/setup-extras.sh        # the other keys, clipboard history, Quick Look, and entries in the app search
-bin/wm-switch kwin             # use KWin now and remember the choice
-xfconf-query -c xfce4-session -p /sessions/Failsafe/Client0_Command -n -a -t string -s "$PWD/bin/start-wm"
+sudo apt install git gh
+gh auth login          # the repository is private
+gh repo clone nerunja/linux-macos-ux ~/ws/git/nerunja/linux-macos-ux
+~/ws/git/nerunja/linux-macos-ux/setup.sh
 ```
 
-The last command makes Xfce start `bin/start-wm` at login; run it from the repo folder, and again if the repo moves.
-`start-wm` uses the window manager chosen with `wm-switch`, and falls back to xfwm4 if KWin is missing or crashes.
-The trial goes back to xfwm4 by itself if you do not press Enter within 60 seconds.
+`setup.sh` asks whether you want the dock and the Mac look, installs the packages, saves your current settings, then tries KWin.
+Press Enter to keep it; after 60 seconds without an answer it goes back to xfwm4 and stops. The rest needs no answers, except that
+it may ask you to close the file manager's windows. Nothing needs a new login.
 
-The dock and Mac look are optional and have [their own setup](#dock-and-mac-look). After changing the code, run the
+| Command | What it does |
+|---|---|
+| `./setup.sh --check` | Say what is missing, and change nothing |
+| `./setup.sh --yes` | Ask nothing; leaves out the dock and Mac look, and does not wait for you to confirm KWin |
+| `./setup.sh --yes --dock --mac-look=dark` | The same, with those two |
+
+Run it again after an update, after a step failed, or if rofi gets a new version. Once it has finished, later runs keep the corners,
+workspaces and window keys you changed. Keep the folder where it is: the keys and the login command point into it.
+
+Snippets, layouts, saved workspaces and other choices are in `~/.config/linux-macos-ux`, not in the repository.
+
+`setup.sh` makes Xfce start `bin/start-wm` at login. That uses the window manager chosen with `wm-switch`, and falls back to
+xfwm4 if KWin is missing or crashes. The separate steps are in `scripts/` and in each part's `install.sh`.
+
+The dock and Mac look can also be [added later](#dock-and-mac-look). After changing the code, run the
 matching `install.sh` again to load it. To remove everything, see [Undo](#undo).
 
 A tap on Super still opens the Whisker menu, but KDE's shortcut service handles it (`scripts/super-menu.sh`).
@@ -272,7 +277,8 @@ The settings saved by `scripts/backup.sh` are in `~/.local/share/linux-macos-ux/
 |---|---|
 | `bin/` | The commands, one per feature; each file starts with how to use it |
 | `lib/` | Code shared by the Python commands |
-| `scripts/` | Setup, run once or after a change |
+| `setup.sh` | Sets everything up; runs the scripts below |
+| `scripts/` | The separate setup steps, and undo |
 | `config/` | Search window styles and the default list of folders to skip |
 | `tiling/`, `desk/`, `stage/`, `snapbar/` | KWin scripts: tiling and snapping; scratchpad and workspace keys; Stage Manager; layouts at the top edge |
 | `answers/` | rofi add-on for sums and conversions |

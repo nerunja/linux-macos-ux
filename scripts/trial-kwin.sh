@@ -9,7 +9,7 @@ logdir="${XDG_STATE_HOME:-$HOME/.local/state}/linux-macos-ux"
 mkdir -p "$logdir"
 done_=0
 here="$(cd "$(dirname "$0")" && pwd)"
-workspaces="$(xfconf-query -c xfwm4 -p /general/workspace_count)"
+workspaces="$(xfconf-query -c xfwm4 -p /general/workspace_count 2>/dev/null || echo 1)"
 "$here/configure-kwin.sh"
 "$here/super-menu.sh" kwin
 # Shortcut service: its autostart entry is for KDE sessions only.
@@ -19,7 +19,7 @@ restore() {
   done_=1
   setsid -f xfwm4 --replace >"$logdir/xfwm4.log" 2>&1 </dev/null
   sleep 2
-  xfconf-query -c xfwm4 -p /general/workspace_count -s "$workspaces"
+  xfconf-query -c xfwm4 -p /general/workspace_count -n -t int -s "$workspaces"
   "$here/super-menu.sh" xfce
   systemctl --user stop plasma-kglobalaccel.service || true
   echo "Back on xfwm4."

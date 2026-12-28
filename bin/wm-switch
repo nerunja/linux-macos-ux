@@ -11,7 +11,7 @@ case "${1:-}" in
 esac
 mkdir -p "$(dirname "$state")" "$log"
 echo "$1" > "$state"
-workspaces="$(xfconf-query -c xfwm4 -p /general/workspace_count)"
+workspaces="$(xfconf-query -c xfwm4 -p /general/workspace_count 2>/dev/null || echo 1)"
 if [ "$1" = xfwm4 ]; then  # Stage Manager brings back the windows it hid when it is unloaded
   busctl --user call org.kde.KWin /Scripting org.kde.kwin.Scripting unloadScript s lmux-stage >/dev/null 2>&1 || true
   sleep 1  # KWin answers before it has done so
@@ -19,7 +19,7 @@ fi
 setsid -f "$here/start-wm" >"$log/wm.log" 2>&1 </dev/null
 if [ "$1" = xfwm4 ]; then
   sleep 3
-  xfconf-query -c xfwm4 -p /general/workspace_count -s "$workspaces"
+  xfconf-query -c xfwm4 -p /general/workspace_count -n -t int -s "$workspaces"
   systemctl --user stop plasma-kglobalaccel.service || true
 fi
 echo "Using $1 now and at login."

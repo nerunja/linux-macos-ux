@@ -21,7 +21,7 @@ pin() { # first run only, so your own pins are never touched
   local dir="$cfg/plank/dock1/launchers" app f
   [ -d "$dir" ] && return 0
   mkdir -p "$dir"
-  for app in thunar google-chrome xfce4-terminal code_code com.anthropic.Claude; do
+  for app in thunar google-chrome firefox firefox_firefox xfce4-terminal code_code com.anthropic.Claude; do
     for f in "$HOME/.local/share/applications" /usr/share/applications /var/lib/snapd/desktop/applications; do
       [ -e "$f/$app.desktop" ] || continue
       printf '[PlankDockItemPreferences]\nLauncher=file://%s\n' "$f/$app.desktop" > "$dir/$app.dockitem"
@@ -32,7 +32,7 @@ pin() { # first run only, so your own pins are never touched
 have_plank() { command -v plank >/dev/null; }
 running() { # name -> process ids on this display only, never another session's
   local pid
-  for pid in $(pgrep -u "$USER" -x "$1"); do
+  for pid in $(pgrep -u "$UID" -x "$1"); do
     if tr '\0' '\n' 2>/dev/null < "/proc/$pid/environ" | grep -qxE "DISPLAY=${DISPLAY%.0}(\.0)?"; then echo "$pid"; fi
   done
 }

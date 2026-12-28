@@ -47,7 +47,7 @@ login() {
 thunar_() {
   local f="$cfg/Thunar"
   grep -qs lmux-quick-look "$f/uca.xml" "$f/accels.scm" || return 0
-  if pgrep -u "$USER" -x -i thunar >/dev/null; then echo "close its windows, run 'thunar -q', then run this again"; return 1; fi
+  if pgrep -u "$UID" -x -i thunar >/dev/null; then echo "close its windows, run 'thunar -q', then run this again"; return 1; fi
   /usr/bin/python3 - "$f" <<'P'
 import re, sys
 def edit(path, change):
@@ -78,4 +78,4 @@ step "xfwm4 at login" login
 step "xfwm4 now" "$here/bin/wm-switch" xfwm4
 step "KWin scripts removed" scripts_
 step "search entries removed" entries
-if [ "$bad" = 0 ]; then echo "Done. To set it up again, follow Setup in the README."; else echo "Some steps failed; it is safe to run this again."; exit 1; fi
+if [ "$bad" = 0 ]; then echo "Done. To set it up again, run setup.sh."; else echo "Some steps failed; it is safe to run this again."; exit 1; fi

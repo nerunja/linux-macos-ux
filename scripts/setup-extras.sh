@@ -40,7 +40,7 @@ printf '[Desktop Entry]\nType=Application\nName=Clipboard history\nExec=%s --wat
 setsid -f "$here/bin/clipboard" --watch >/dev/null 2>&1 </dev/null   # does nothing if it already runs
 
 # Space in the file manager. Thunar rewrites its key file when it closes, so it must not be running.
-if pgrep -u "$USER" -x -i thunar >/dev/null && ! grep -qs 'uca-action-lmux-quick-look" "space"' "$cfg/Thunar/accels.scm"; then
+if pgrep -u "$UID" -x -i thunar >/dev/null && ! grep -qs 'uca-action-lmux-quick-look" "space"' "$cfg/Thunar/accels.scm"; then
   echo "Quick Look not added to Thunar: close its windows, run 'thunar -q', then run this again." >&2; taken=1
 else
   /usr/bin/python3 - "$cfg/Thunar" "$here/bin/quick-look" <<'P'
