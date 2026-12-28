@@ -12,7 +12,7 @@ bind() { # action, then zero or more key codes
     setForeignShortcutKeys 'asa(ai)' 4 kwin "$action" KWin "$action" "$#" "${args[@]}" >/dev/null
 }
 bind Overview                                   # Super+W opens the browser in Xfce
-bind "Edit Tiles"                               # Super+T opens a terminal in Xfce
+bind "Edit Tiles" $((M + 0x02000000 + 0x5a))    # Super+Shift+Z; Super+T opens a terminal in Xfce, Super+Z is bin/snap
 for n in 1 2 3 4; do bind "Switch to Desktop $n" $((M + 0x30 + n)) $((C + $(F "$n"))); done
 bind "Window Maximize" $((M + 0x01000016)) $((A + $(F 7)))
 bind "Window Minimize" $((M + 0x01000017)) $((A + $(F 9)))

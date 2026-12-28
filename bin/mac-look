@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+# macOS-style theme, icons and window buttons (WhiteSur).
+#   mac-look on [light|dark] | off | toggle | status
+# "on" records your current look first; "off" puts it back.
+set -euo pipefail
+cfg="${XDG_CONFIG_HOME:-$HOME/.config}"
+data="${XDG_DATA_HOME:-$HOME/.local/share}"
+state="$cfg/linux-macos-ux/look-before"   # exists only while the Mac look is on
+xs=(/Net/ThemeName /Net/IconThemeName /Gtk/DecorationLayout)
+deco=(library theme ButtonsOnLeft ButtonsOnRight)
+kw=(--file kwinrc --group org.kde.kdecoration2)
+
+is_on() { [ -e "$state" ]; }
+reload() { busctl --user call org.kde.KWin /KWin org.kde.KWin reconfigure >/dev/null 2>&1 || true; }
+save() {
+  local k tmp
+  mkdir -p "$(dirname "$state")"
+  tmp="$(mktemp "$state.XXXX")"
+  for k in "${xs[@]}"; do printf 'x\t%s\t%s\n' "$k" "$(xfconf-query -c xsettings -p "$k" 2>/dev/null || true)"; done >> "$tmp"
+  for k in "${deco[@]}"; do printf 'k\t%s\t%s\n' "$k" "$(kreadconfig6 "${kw[@]}" --key "$k" --default __unset__)"; done >> "$tmp"
+  mv "$tmp" "$state"
+}
+setx() { xfconf-query -c xsettings -p "$1" -n -t string -s "$2"; }
+
+on() {
+  local gtk=WhiteSur-Light icons=WhiteSur-light win=WhiteSur
+  case "${1:-light}" in
+    light) ;;
+    dark) gtk=WhiteSur-Dark icons=WhiteSur-dark win=WhiteSur-dark ;;
+    *) echo "Choose light or dark" >&2; exit 2 ;;
+  esac
+  for d in "themes/$gtk" "icons/$icons" "aurorae/themes/$win"; do
+    [ -d "$data/$d" ] || { echo "Install the theme first: scripts/install-mac-theme.sh" >&2; exit 1; }
+  done
+  is_on || save
+  setx /Net/ThemeName "$gtk"
+  setx /Net/IconThemeName "$icons"
+  setx /Gtk/DecorationLayout "close,minimize,maximize:"
+  kwriteconfig6 "${kw[@]}" --key library org.kde.kwin.aurorae
+  kwriteconfig6 "${kw[@]}" --key theme "__aurorae__svg__$win"
+  kwriteconfig6 "${kw[@]}" --key ButtonsOnLeft XIA
+  kwriteconfig6 "${kw[@]}" --key ButtonsOnRight ""
+  reload
+  echo "Mac look is on (${1:-light})."
+}
+off() {
+  if is_on; then
+    local kind key value
+    while IFS=$'\t' read -r kind key value; do
+      if [ "$kind" = x ]; then
+        if [ -n "$value" ]; then setx "$key" "$value"; else xfconf-query -c xsettings -p "$key" -r; fi
+      elif [ "$value" = __unset__ ]; then
+        kwriteconfig6 "${kw[@]}" --key "$key" --delete ""
+      else
+        kwriteconfig6 "${kw[@]}" --key "$key" "$value"
+      fi
+    done < "$state"
+    rm -f "$state"
+    reload
+  fi
+  echo "Mac look is off."
+}
+case "${1:-}" in
+  on) on "${2:-light}" ;;
+  off) off ;;
+  toggle) if is_on; then off; else on "${2:-light}"; fi ;;
+  status) if is_on; then echo on; else echo off; fi ;;
+  *) echo "Usage: mac-look on [light|dark]|off|toggle|status" >&2; exit 2 ;;
+esac

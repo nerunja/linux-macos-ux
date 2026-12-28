@@ -1,0 +1,68 @@
+#!/usr/bin/python3
+"""Go to an app: start it, bring it forward, or go to its next window.
+
+  jump 3               the third app in the dock, or the third line of the list below
+  jump google-chrome   by name
+  jump --list
+
+To choose the apps yourself, put one name per line in ~/.config/linux-macos-ux/jump-apps.
+"""
+import ast
+import os
+import re
+import sys
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"))
+import lmux  # noqa: E402
+
+DOCK = "net.launchpad.plank.dock.settings:/net/launchpad/plank/docks/dock1/"
+
+
+def listed():
+    try:
+        with open(lmux.CONFIG + "/jump-apps", encoding="utf-8") as f:
+            return [x.strip() for x in f if x.strip() and not x.startswith("#")]
+    except FileNotFoundError:
+        pass
+    out, folder = [], os.path.dirname(lmux.CONFIG) + "/plank/dock1/launchers/"
+    order = re.search(r"\[.*\]", lmux.run("gsettings", "get", DOCK, "dock-items"))
+    for item in ast.literal_eval(order[0]) if order else []:
+        try:
+            with open(folder + item, encoding="utf-8") as f:
+                m = re.search(r"^Launcher=.*/([^/]+)\.desktop\s*$", f.read(), re.M)
+        except FileNotFoundError:
+            continue
+        if m:
+            out.append(m[1])
+    return out
+
+
+def main(which):
+    if which == "--list":
+        for i, a in enumerate(listed()[:9], 1):
+            print(i, a)
+        return 0
+    if which.isdigit():
+        apps = listed()
+        if not 1 <= int(which) <= len(apps):
+            return 1
+        which = apps[int(which) - 1]
+    info = lmux.app(which)
+    if not info:
+        print("No such app:", which, file=sys.stderr)
+        return 1
+    known, s = lmux.names(info), lmux.screen()
+    mine = [w for w in s.get_windows_stacked() if lmux.normal(w) and known & {c.lower() for c in lmux.classes(w)}]
+    if not mine:
+        lmux.launch(info)
+    elif s.get_active_window() in mine:
+        lmux.show(mine[0])  # the one furthest back, so repeated presses go round them all
+    else:
+        lmux.show(mine[-1])
+    lmux.now()              # wait for the requests to reach the server
+    return 0
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 2:
+        sys.exit(__doc__)
+    sys.exit(main(sys.argv[1]))

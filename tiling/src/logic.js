@@ -61,9 +61,33 @@ function neighbour(rects, from, direction) {
     return best;
 }
 
+// A place given in percent of the area, with the same gaps as dwindle.
+function zoneRect(zone, area, gap) {
+    var w = area.width - gap, h = area.height - gap;
+    var x1 = Math.round(w * zone[0] / 100), x2 = Math.round(w * (zone[0] + zone[2]) / 100);
+    var y1 = Math.round(h * zone[1] / 100), y2 = Math.round(h * (zone[1] + zone[3]) / 100);
+    return { x: area.x + gap + x1, y: area.y + gap + y1, width: x2 - x1 - gap, height: y2 - y1 - gap };
+}
+
+// `before` was resized to `after`: where `other` goes so that shared edges stay together.
+function followEdges(before, after, other, gap) {
+    function side(from, to, a, size) { // one direction; a: start of each rect, size: its length
+        var start = other[a], end = other[a] + other[size];
+        var low = to[a] - from[a], high = to[a] + to[size] - from[a] - from[size];
+        function near(p, q) { return Math.abs(p - q) <= 2; }
+        if (low && near(start, from[a])) start += low;
+        else if (high && near(start, from[a] + from[size] + gap)) start += high;
+        if (high && near(end, from[a] + from[size])) end += high;
+        else if (low && near(end, from[a] - gap)) end += low;
+        return [start, end - start];
+    }
+    var h = side(before, after, "x", "width"), v = side(before, after, "y", "height");
+    return { x: h[0], y: v[0], width: Math.max(50, h[1]), height: Math.max(50, v[1]) };
+}
+
 function clampRatio(r) { return Math.min(0.8, Math.max(0.2, Math.round(r * 100) / 100)); }
 
 if (typeof module !== "undefined") {
     module.exports = { dwindle: dwindle, parseList: parseList, initialScope: initialScope,
-        pickUnused: pickUnused, neighbour: neighbour, clampRatio: clampRatio };
+        pickUnused: pickUnused, neighbour: neighbour, zoneRect: zoneRect, followEdges: followEdges, clampRatio: clampRatio };
 }

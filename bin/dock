@@ -1,0 +1,99 @@
+#!/usr/bin/env bash
+# macOS-style dock (Plank) in place of the bottom Xfce panel.
+#   dock on | off | toggle | status
+#   dock autohide on|smart|app|off   always hide | hide when any window needs the space | only the current app's | always show
+#   dock place bottom|top|left|right [left|center|right, or top|center|bottom on a side edge]
+set -euo pipefail
+cfg="${XDG_CONFIG_HOME:-$HOME/.config}"
+state="$cfg/linux-macos-ux/dock-panels"   # panels to restore; exists only while the dock is on
+autostart="$cfg/autostart/lmux-dock.desktop"
+bottom=2                                  # Xubuntu's bottom panel
+schema=net.launchpad.plank.dock.settings:/net/launchpad/plank/docks/dock1/
+
+panels() { xfconf-query -c xfce4-panel -p /panels | grep -E '^[0-9]+$'; }
+set_panels() { # ids; the running panel only reads this list when it starts
+  local args=() id
+  for id in "$@"; do args+=(-t int -s "$id"); done
+  xfconf-query -c xfce4-panel -p /panels -a -n "${args[@]}"
+  if [ -n "$(running xfce4-panel)" ]; then xfce4-panel --restart; fi
+}
+pin() { # first run only, so your own pins are never touched
+  local dir="$cfg/plank/dock1/launchers" app f
+  [ -d "$dir" ] && return 0
+  mkdir -p "$dir"
+  for app in thunar google-chrome xfce4-terminal code_code com.anthropic.Claude; do
+    for f in "$HOME/.local/share/applications" /usr/share/applications /var/lib/snapd/desktop/applications; do
+      [ -e "$f/$app.desktop" ] || continue
+      printf '[PlankDockItemPreferences]\nLauncher=file://%s\n' "$f/$app.desktop" > "$dir/$app.dockitem"
+      break
+    done
+  done
+}
+have_plank() { command -v plank >/dev/null; }
+running() { # name -> process ids on this display only, never another session's
+  local pid
+  for pid in $(pgrep -u "$USER" -x "$1"); do
+    if tr '\0' '\n' 2>/dev/null < "/proc/$pid/environ" | grep -qxE "DISPLAY=${DISPLAY%.0}(\.0)?"; then echo "$pid"; fi
+  done
+}
+is_on() { [ -e "$state" ]; }
+
+on() {
+  have_plank || { echo "Install the dock first: sudo apt install --no-install-recommends plank" >&2; exit 1; }
+  if ! is_on; then
+    pin
+    gsettings set "$schema" zoom-enabled true
+    gsettings set "$schema" hide-mode none
+    gsettings set "$schema" theme 'Gtk+'      # follows the Mac look when that is on
+    mkdir -p "$(dirname "$state")" "$(dirname "$autostart")"
+    local ids keep=()
+    mapfile -t ids < <(panels)
+    printf '%s\n' "${ids[@]}" > "$state"
+    for id in "${ids[@]}"; do [ "$id" = "$bottom" ] || keep+=("$id"); done
+    if [ "${#keep[@]}" -gt 0 ] && [ "${#keep[@]}" -lt "${#ids[@]}" ]; then set_panels "${keep[@]}"; fi
+    printf '[Desktop Entry]\nType=Application\nName=Dock\nExec=plank\nOnlyShowIn=XFCE;\n' > "$autostart"
+  fi
+  [ -n "$(running plank)" ] || setsid -f plank >/dev/null 2>&1 </dev/null
+  echo "Dock is on."
+}
+off() {
+  local pid
+  for pid in $(running plank); do kill "$pid" || true; done
+  rm -f "$autostart"
+  if is_on; then
+    local ids
+    mapfile -t ids < "$state"
+    set_panels "${ids[@]}"
+    rm -f "$state"
+  fi
+  echo "Dock is off."
+}
+place() { # edge, alignment along it
+  local align
+  case "$1/$2" in
+    bottom/center|top/center|left/center|right/center) align=center ;;
+    bottom/left|top/left|left/top|right/top) align=start ;;
+    bottom/right|top/right|left/bottom|right/bottom) align=end ;;
+    *) echo "Usage: dock place bottom|top [left|center|right], or left|right [top|center|bottom]" >&2; exit 2 ;;
+  esac
+  gsettings set "$schema" position "$1"
+  gsettings set "$schema" alignment "$align"
+  echo "Dock is at the $1, $2."
+}
+case "${1:-}" in
+  on) on ;;
+  off) off ;;
+  toggle) if is_on; then off; else on; fi ;;
+  status) if is_on; then echo on; else echo off; fi ;;
+  autohide|place) have_plank || { echo "Install the dock first: sudo apt install --no-install-recommends plank" >&2; exit 1; } ;;&
+  autohide)
+    case "${2:-}" in
+      on) gsettings set "$schema" hide-mode auto ;;
+      smart) gsettings set "$schema" hide-mode window-dodge ;;
+      app) gsettings set "$schema" hide-mode intelligent ;;
+      off) gsettings set "$schema" hide-mode none ;;
+      *) echo "Usage: dock autohide on|smart|app|off" >&2; exit 2 ;;
+    esac ;;
+  place) place "${2:-}" "${3:-center}" ;;
+  *) echo "Usage: dock on|off|toggle|status|autohide on|smart|app|off|place EDGE [ALIGNMENT]" >&2; exit 2 ;;
+esac

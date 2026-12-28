@@ -1,4 +1,5 @@
-/* Centred, Spotlight-like search: apps and open windows in one list. */
+/* One property per line: rofi misreads lines with two quoted values.
+   Centred, Spotlight-like search: apps and open windows in one list. */
 configuration {
   modes: "combi";
   combi-modes: "drun,window";
@@ -24,8 +25,28 @@ window {
   border-radius: 14px;
   background-color: #26262aee;
 }
-inputbar { padding: 18px 22px; children: [ entry ]; }
-entry { font: "Noto Sans 22"; placeholder: "Search apps and windows"; placeholder-color: #8e8e93; }
+inputbar { padding: 18px 22px; children: [ entry, textbox-hint ]; }
+textbox-hint {
+  expand: false;
+  vertical-align: 0.5;
+  font: "Noto Sans 12";
+  text-color: #8e8e93;
+  content: "Apps  ·  Tab: files";
+}
+/* The gear; bin/spotlight and files.rasi add it to the bar, and bin/spotlight says where its picture is. Other menus use this file without it. */
+icon-settings {
+  expand: false;
+  vertical-align: 0.5;
+  size: 26px;
+  margin: 0 0 0 14px;
+  cursor: pointer;
+  action: "kb-custom-9";
+}
+entry {
+  font: "Noto Sans 22";
+  placeholder: "Search apps and windows";
+  placeholder-color: #8e8e93;
+}
 listview { lines: 8; dynamic: true; fixed-height: false; scrollbar: false; padding: 0 10px 10px; }
 element { padding: 9px 12px; spacing: 12px; border-radius: 8px; }
 element selected { background-color: #0a84ff; }

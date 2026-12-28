@@ -1,5 +1,9 @@
 #!/usr/bin/python3
-"""Open the search window and keep recently opened apps at the top.
+"""Search window. Apps and open windows by default; files only when asked for.
+
+  spotlight             apps; Tab switches to files
+  spotlight --files     files; Tab switches to apps
+  spotlight --settings  settings, dock first; also the gear in the other two, or Alt+S. Tab switches to apps
 
 rofi lists apps by its launch counts. After each launch this rewrites those
 counts so that their order is simply most recent first.
@@ -7,18 +11,29 @@ counts so that their order is simply most recent first.
 import os
 import subprocess
 import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
 
 HOME = os.path.expanduser("~")
-CACHE = os.path.join(os.environ.get("XDG_CACHE_HOME") or HOME + "/.cache", "rofi3.druncache")
-THEME = os.path.join(os.environ.get("XDG_CONFIG_HOME") or HOME + "/.config", "linux-macos-ux/spotlight.rasi")
+CACHE = os.environ.get("XDG_CACHE_HOME") or HOME + "/.cache"
+CONFIG = (os.environ.get("XDG_CONFIG_HOME") or HOME + "/.config") + "/linux-macos-ux"
+APPS = CACHE + "/rofi3.druncache"
+FILES = CACHE + "/linux-macos-ux/recent-files"
+EXCLUDE = CONFIG + "/search-exclude"
 KEEP = 25
+GEAR_ICON = f'icon-settings {{ filename: "{Path(__file__).resolve().parent.parent}/config/rofi/gear.svg"; }}'
+OPEN_FOLDER, SWITCH, LOOK, GEAR = 10, 11, 12, 18  # rofi's exit codes for custom keys 1, 2, 3 and 9
 
+
+# --- apps ---
 
 def read():
     """App id -> count, highest count first."""
     counts = {}
     try:
-        with open(CACHE, encoding="utf-8") as f:
+        with open(APPS, encoding="utf-8") as f:
             for line in f:
                 count, _, app = line.strip().partition(" ")
                 if app and count.lstrip("-").isdigit():
@@ -38,26 +53,225 @@ def launched(before, after):
 
 def stamp():
     try:
-        s = os.stat(CACHE)
+        s = os.stat(APPS)
         return s.st_mtime_ns, s.st_ino
     except FileNotFoundError:
         return None
 
 
-def main():
+def replace(path, text):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path + ".new", "w", encoding="utf-8", errors="surrogateescape") as f:
+        f.write(text)
+    os.replace(path + ".new", path)
+
+
+def apps():
+    """Show apps and windows. Returns the view to go on to, if any."""
     before, was = read(), stamp()
-    code = subprocess.run(["rofi", "-show", "combi", "-theme", THEME, *sys.argv[1:]]).returncode
-    if stamp() == was:
-        return code  # closed, or switched to a window
-    app = launched(before, read())
-    if app:
-        order = ([app] + [a for a in before if a != app])[:KEEP]
-        tmp = CACHE + ".new"
-        with open(tmp, "w", encoding="utf-8") as f:
-            f.writelines(f"{len(order) - 1 - i} {a}\n" for i, a in enumerate(order))
-        os.replace(tmp, CACHE)
-    return code
+    with tempfile.TemporaryDirectory(prefix="spotlight-") as tmp:
+        # rofi cannot end on other keys here, so each one leaves a file for us to act on. Tab moves to an empty second
+        # mode, which runs a command. The gear and Alt+S use rofi's screenshot key, the only other one that leaves a trace.
+        p = subprocess.Popen(["rofi", "-show", "combi", "-modes", "combi,files:true", "-theme", CONFIG + "/spotlight.rasi",
+                              "-theme-str", "inputbar { children: [ entry, textbox-hint, icon-settings ]; }",
+                              "-theme-str", 'icon-settings { action: "kb-screenshot"; }', "-theme-str", GEAR_ICON,
+                              "-kb-element-next", "", "-kb-mode-next", "Tab", "-on-mode-changed", f"touch {tmp}/files",
+                              "-kb-screenshot", "Alt+s"], env={**os.environ, "ROFI_PNG_OUTPUT": tmp + "/settings"})
+        while p.poll() is None:
+            asked = os.listdir(tmp)
+            if asked:
+                p.terminate()
+                p.wait()
+                return settings if "settings" in asked else files
+            time.sleep(0.02)
+    if stamp() != was:  # otherwise closed, or switched to a window
+        app = launched(before, read())
+        if app:
+            order = ([app] + [a for a in before if a != app])[:KEEP]
+            replace(APPS, "".join(f"{len(order) - 1 - i} {a}\n" for i, a in enumerate(order)))
+    return None
+
+
+# --- files ---
+
+ICONS = {"image-x-generic": "png jpg jpeg gif svg webp heic bmp tiff", "video-x-generic": "mp4 mkv webm mov avi",
+         "audio-x-generic": "mp3 flac wav ogg m4a", "application-pdf": "pdf",
+         "x-office-document": "doc docx odt rtf", "x-office-spreadsheet": "xls xlsx ods csv",
+         "x-office-presentation": "ppt pptx odp", "package-x-generic": "zip tar gz xz 7z deb rar iso",
+         "text-x-script": "py sh js ts rb pl c cpp h rs go java", "text-html": "html htm"}
+ICON = {ext: icon for icon, exts in ICONS.items() for ext in exts.split()}
+
+
+def excluded():
+    """Lines of the exclude file: a bare name matches anywhere, a path is relative to home."""
+    try:
+        lines = Path(EXCLUDE).read_text(encoding="utf-8").splitlines()
+    except FileNotFoundError:
+        lines = []
+    return [x.strip().rstrip("/") for x in lines if x.strip() and not x.startswith("#")]
+
+
+def finder():
+    tests = ["-name", ".*"]
+    for x in excluded():
+        tests += ["-o", "-path", f"{HOME}/{x}"] if "/" in x else ["-o", "-name", x]
+    return ["find", HOME, "-xdev", "-mindepth", "1", "(", *tests, ")", "-prune", "-o", "-printf", "%y%P\\0"]
+
+
+def recent():
+    try:
+        text = Path(FILES).read_text(encoding="utf-8", errors="surrogateescape")
+    except FileNotFoundError:
+        return []
+    return [p for p in text.split("\n") if p and os.path.lexists(p)]
+
+
+def row(rel, folder):
+    where, name = os.path.split(rel)
+    icon = "folder" if folder else ICON.get(name.rpartition(".")[2].lower(), "text-x-generic")
+    text = f"{name}    ~/{where}" if where else f"{name}    ~"
+    return text.replace("\n", " ") + "\0icon\x1f" + icon + "\n"
+
+
+def feed(pipe, paths, find):
+    """Send recent files, then everything else, as find reports it."""
+    enc = lambda s: s.encode("utf-8", "surrogateescape")
+    try:
+        first = recent()
+        for p in first:
+            paths.append(p)
+            pipe.write(enc(row(os.path.relpath(p, HOME), os.path.isdir(p))))
+        pipe.flush()
+        seen, rest = set(first), b""
+        while chunk := find.stdout.read1(1 << 18):
+            *items, rest = (rest + chunk).split(b"\0")
+            out = []
+            for item in items:
+                rel = item[1:].decode("utf-8", "surrogateescape")
+                full = f"{HOME}/{rel}"
+                if full not in seen:
+                    paths.append(full)
+                    out.append(row(rel, item[:1] == b"d"))
+            pipe.write(enc("".join(out)))
+            pipe.flush()
+        pipe.close()
+    except (BrokenPipeError, ValueError):
+        pass  # the window was closed first
+
+
+def show_in_folder(path):
+    uri = Path(path).as_uri()
+    done = subprocess.run(["busctl", "--user", "call", "org.freedesktop.FileManager1", "/org/freedesktop/FileManager1",
+                           "org.freedesktop.FileManager1", "ShowItems", "ass", "1", uri, ""], capture_output=True)
+    if done.returncode:
+        start(os.path.dirname(path))
+
+
+def start(path):
+    subprocess.Popen(["xdg-open", path], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL, start_new_session=True)
+
+
+def files(typed=""):
+    """Show files. Returns the view to go on to, if any."""
+    paths = []
+    find = subprocess.Popen(finder(), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    p = subprocess.Popen(["rofi", "-dmenu", "-i", "-format", "i f", "-filter", typed, "-no-custom", "-show-icons", "-async-pre-read", "50",
+                          "-matching", "normal", "-no-sort", "-theme", CONFIG + "/files.rasi", "-theme-str", GEAR_ICON,
+                          "-kb-element-next", "", "-kb-custom-1", "Alt+Return", "-kb-custom-2", "Tab", "-kb-row-select", "", "-kb-custom-3", "Control+space",
+                          "-kb-custom-9", "Alt+s"],
+                         stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    threading.Thread(target=feed, args=(p.stdin, paths, find), daemon=True).start()
+    chosen, _, typed = p.stdout.read().decode("utf-8", "replace").rstrip("\n").partition(" ")
+    code = p.wait()
+    find.terminate()
+    if code == SWITCH:
+        return apps
+    if code == GEAR:
+        return settings
+    if code == LOOK:
+        if chosen.isdigit() and int(chosen) < len(paths):
+            subprocess.run([os.path.dirname(os.path.realpath(__file__)) + "/quick-look", paths[int(chosen)]])
+        return files(typed)
+    if code in (0, OPEN_FOLDER) and chosen.isdigit() and int(chosen) < len(paths):
+        path = paths[int(chosen)]
+        replace(FILES, "\n".join(([path] + [x for x in recent() if x != path])[:KEEP]) + "\n")
+        (start if code == 0 else show_in_folder)(path)
+    return None
+
+
+# --- settings ---
+
+DOCK = "net.launchpad.plank.dock.settings:/net/launchpad/plank/docks/dock1/"
+HIDE = {"none": ("never", "off"), "intelligent": ("when the current app needs the space", "app"),
+        "window-dodge": ("when any window needs the space", "smart"), "auto": ("always", "on")}
+SIDES = {"bottom": "left center right", "top": "left center right", "left": "top center bottom", "right": "top center bottom"}
+
+
+def settings():
+    """Show settings. A switch or choice comes back here; a settings page closes the search. Returns the view to go on to."""
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"))
+    import lmux
+    command = lambda *a: lmux.run(f"{lmux.BIN}/{a[0]}", *a[1:], timeout=30)
+    get = lambda key: lmux.run("gsettings", "get", DOCK, key).strip("'")
+    at = 0
+
+    def choose(title, options, now):  # options: (text, value)
+        got = lmux.menu([(t, "") for t, _ in options], "Esc: back", title, selected=next((i for i, (_, v) in enumerate(options) if v == now), 0))
+        return options[got[0]][1] if got else None
+
+    def hide():
+        value = choose("Hide the dock", [(t[0].upper() + t[1:], v) for t, v in HIDE.values()], HIDE.get(get("hide-mode"), ("", ""))[1])
+        if value:
+            command("dock", "autohide", value)
+
+    def place():
+        value = choose("Dock position", [(side.capitalize() + ("" if a == "center" else f", {a} end"), (side, a))
+                                         for side, ends in SIDES.items() for a in ("center", *(e for e in ends.split() if e != "center"))], where())
+        if value:
+            command("dock", "place", *value)
+
+    def where():
+        side = get("position")
+        ends = SIDES.get(side, SIDES["bottom"]).split()
+        return side, ends[{"start": 0, "end": 2}.get(get("alignment"), 1)]
+
+    while True:
+        rows = []  # text, icon, what it does, whether to come back here
+        if lmux.GLib.find_program_in_path("plank"):
+            on = command("dock", "status") == "on"
+            rows.append((f"Dock: {'on' if on else 'off'}", "user-desktop", lambda: command("dock", "toggle"), True))
+            if on:
+                side, end = where()
+                rows += [(f"Dock position: {side}" + ("" if end == "center" else f", {end} end"), "user-desktop", place, True),
+                         (f"Dock hides: {HIDE.get(get('hide-mode'), ('sometimes',))[0]}", "user-desktop", hide, True),
+                         ("Dock: icon size, zoom and more", "user-desktop", lambda: lmux.start("plank", "--preferences"), False)]
+        look = command("mac-look", "status")
+        rows.append((f"Mac look: {look}", "preferences-desktop-theme", lambda: command("mac-look", "toggle"), True))
+        for name in "quick-settings", "set-tiling", "set-corners", "set-workspaces", "set-effects", "set-rules", "side-zones", "zones", "set-search", "shortcuts":
+            info = lmux.app("lmux-" + name)
+            if info:
+                rows.append((info.get_name().removeprefix("Settings: "), info.get_icon().to_string(), lambda info=info: lmux.launch(info), False))
+        got = lmux.menu([r[:2] for r in rows], "Settings  ·  Tab: apps", "Search settings", ["Tab"], lines=12, selected=at,
+                        more=["-kb-element-next", ""])
+        if not got:
+            return None
+        at, key = got
+        if key:
+            return apps
+        rows[at][2]()
+        if not rows[at][3]:
+            return None
+
+
+def main():
+    show = files if "--files" in sys.argv[1:] else settings if "--settings" in sys.argv[1:] else apps
+    while show:
+        show = show()
+    return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.stdout.flush()
+    code = main()
+    os._exit(code)  # do not wait for the feeding thread

@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# Dim every window but the current one and hold back notifications.
+#   focus-mode on | off | toggle | status
+set -euo pipefail
+state="${XDG_CONFIG_HOME:-$HOME/.config}/linux-macos-ux/focus-before"   # exists only while it is on
+dnd=(-c xfce4-notifyd -p /do-not-disturb)
+effect() { busctl --user call org.kde.KWin /Effects org.kde.kwin.Effects "$1" s diminactive >/dev/null 2>&1 || true; }
+is_on() { [ -e "$state" ]; }
+on() {
+  if ! is_on; then
+    mkdir -p "$(dirname "$state")"
+    { xfconf-query "${dnd[@]}" 2>/dev/null || echo false; } > "$state"
+  fi
+  xfconf-query "${dnd[@]}" -n -t bool -s true
+  if [ -z "$(kreadconfig6 --file kwinrc --group Effect-diminactive --key Strength)" ]; then
+    kwriteconfig6 --file kwinrc --group Effect-diminactive --key Strength 40
+  fi
+  kwriteconfig6 --file kwinrc --group Plugins --key diminactiveEnabled true   # still on after the next login
+  effect loadEffect
+  echo "Focus mode is on."
+}
+off() {
+  if is_on; then
+    xfconf-query "${dnd[@]}" -n -t bool -s "$(cat "$state")"
+    rm -f "$state"
+  fi
+  kwriteconfig6 --file kwinrc --group Plugins --key diminactiveEnabled --delete ""
+  effect unloadEffect
+  echo "Focus mode is off."
+}
+case "${1:-}" in
+  on) on ;;
+  off) off ;;
+  toggle) if is_on; then off; else on; fi ;;
+  status) if is_on; then echo on; else echo off; fi ;;
+  *) echo "Usage: focus-mode on|off|toggle|status" >&2; exit 2 ;;
+esac

@@ -1,0 +1,224 @@
+#!/usr/bin/python3
+"""Save the apps on this workspace and how they are arranged, and open them again later.
+
+  workspace                 choose from a list
+  workspace save NAME       save the workspace being shown
+  workspace open NAME       open it here if this workspace is empty, else on the first empty one
+  workspace list | edit NAME | delete NAME
+
+Saved as text in ~/.config/linux-macos-ux/workspaces. To open a document or a page with an app, put the command
+to run in its "command" line. Terminals reopen in their folder and VS Code reopens its folder.
+"""
+import json
+import os
+import sys
+import time
+from urllib.parse import unquote, urlparse
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"))
+import lmux  # noqa: E402
+
+DIR = lmux.CONFIG + "/workspaces"
+WAIT = 25  # seconds for an app to show its window
+
+
+def path(name):
+    name = name.strip()
+    if not name or "/" in name or name.startswith("."):
+        sys.exit("Choose a name without a slash or a leading dot.")
+    return f"{DIR}/{name}.json"
+
+
+def saved():
+    try:
+        return sorted(f[:-5] for f in os.listdir(DIR) if f.endswith(".json"))
+    except FileNotFoundError:
+        return []
+
+
+def shells(pid):
+    """Folders of the shells that a terminal process runs, oldest first."""
+    out = []
+    for p in lmux.run("pgrep", "-P", str(pid)).split():
+        try:
+            with open(f"/proc/{p}/stat", encoding="utf-8") as f:
+                on_tty = f.read().rsplit(")", 1)[1].split()[4] != "0"
+            if on_tty:
+                out.append(os.readlink(f"/proc/{p}/cwd"))
+        except OSError:
+            pass
+    return out
+
+
+def code_folders():
+    """Folders that VS Code has open."""
+    out = []
+    for product in "Code", "Code - Insiders", "VSCodium":
+        try:
+            with open(os.path.join(os.path.dirname(lmux.CONFIG), product, "User/globalStorage/storage.json"), encoding="utf-8") as f:
+                state = json.load(f)["windowsState"]
+        except (OSError, KeyError, ValueError):
+            continue
+        for w in [state.get("lastActiveWindow") or {}, *state.get("openedWindows", [])]:
+            if str(w.get("folder", "")).startswith("file://"):
+                out.append(unquote(urlparse(w["folder"]).path))
+    return list(dict.fromkeys(out))
+
+
+def on_this(s):
+    space = s.get_active_workspace()
+    return [w for w in s.get_windows() if lmux.normal(w) and w.is_on_workspace(space) and not w.is_pinned()]
+
+
+def save(name):
+    s = lmux.screen()
+    windows, folders, entries = on_this(s), code_folders(), []
+    width, height = s.get_width(), s.get_height()
+    for w in windows:
+        info = lmux.app_for(lmux.classes(w))
+        if not info:
+            print("Left out, no app found for:", w.get_name(), file=sys.stderr)
+            continue
+        command, low = None, [c.lower() for c in lmux.classes(w)]
+        if "xfce4-terminal" in low:
+            mine = [x for x in s.get_windows() if x.get_pid() == w.get_pid() and lmux.normal(x)]
+            here = shells(w.get_pid())
+            if len(mine) == len(here):  # one shell each, so they can be told apart
+                command = ["xfce4-terminal", "--working-directory", here[mine.index(w)]]
+        elif low[0].startswith("code"):
+            title = w.get_name().split(" - ")
+            hit = [f for f in folders if os.path.basename(f) in title]
+            if len(hit) == 1:
+                command = [info.get_executable() if info.get_executable() != "env" else "code", "--new-window", hit[0]]
+        x, y, ww, hh = w.get_geometry()
+        entries.append({"app": info.get_id(), "title": w.get_name(), "command": command, "maximized": w.is_maximized(),
+                        "place": [round(x / width, 4), round(y / height, 4), round(ww / width, 4), round(hh / height, 4)]})
+    if not entries:
+        return "Nothing to save on this workspace."
+    entries.sort(key=lambda e: e["place"][:2])  # tiling fills left to right
+    os.makedirs(DIR, exist_ok=True)
+    with open(path(name) + ".new", "w", encoding="utf-8") as f:
+        json.dump(entries, f, indent=2, ensure_ascii=False)
+    os.replace(path(name) + ".new", path(name))
+    return f"Saved “{name.strip()}” with {len(entries)} window{'s' if len(entries) > 1 else ''}."
+
+
+def pump(until, limit):
+    """Handle window events until the condition holds."""
+    from gi.repository import GLib
+    end = time.time() + limit
+    while time.time() < end:
+        while GLib.MainContext.default().iteration(False):
+            pass
+        got = until()
+        if got:
+            return got
+        time.sleep(.05)
+    return None
+
+
+def reopen(name):
+    try:
+        with open(path(name), encoding="utf-8") as f:
+            entries = json.load(f)
+    except FileNotFoundError:
+        return f"There is no saved workspace called “{name}”."
+    except ValueError as e:
+        return f"{path(name)} cannot be read: {e}"
+    s = lmux.screen()
+    from gi.repository import Wnck
+    space = s.get_active_workspace()
+    if on_this(s):
+        used = {w.get_workspace() for w in s.get_windows() if lmux.normal(w)}
+        space = next((d for d in s.get_workspaces() if d not in used), None)
+        if not space:
+            return "Every workspace is in use. Close or move some windows first."
+        space.activate(lmux.now())
+        pump(lambda: s.get_active_workspace() == space, 3)
+    missing = []
+    for e in entries:
+        info = lmux.app(e["app"])
+        before = {w.get_xid() for w in s.get_windows()}
+        try:
+            if e.get("command"):
+                lmux.start(*e["command"])
+            elif info:
+                lmux.launch(info, new_window=True)
+            else:
+                raise OSError
+        except Exception:
+            missing.append(e["app"][:-8])
+            continue
+        known = lmux.names(info) if info else set()
+
+        def new():
+            for w in s.get_windows():
+                if w.get_xid() not in before and lmux.normal(w) and (not known or known & {c.lower() for c in lmux.classes(w)}):
+                    return w
+        w = pump(new, WAIT)
+        if not w:
+            missing.append(e["app"][:-8])
+            continue
+        if w.get_workspace() != space:
+            w.move_to_workspace(space)
+        pump(lambda: False, .4)  # let the app finish its own sizing
+        if e.get("maximized"):
+            w.maximize()
+        else:
+            if w.is_maximized():
+                w.unmaximize()
+            x, y, ww, hh = (round(v * r) for v, r in zip(e["place"], (s.get_width(), s.get_height()) * 2))
+            m = Wnck.WindowMoveResizeMask
+            w.set_geometry(Wnck.WindowGravity.STATIC, m.X | m.Y | m.WIDTH | m.HEIGHT, x, y, ww, hh)
+        pump(lambda: False, .1)
+    lmux.now()
+    lmux.kwin_action("lmux Retile")  # does nothing when tiling is off
+    return f"These did not open: {', '.join(missing)}." if missing else f"Opened “{name}”."
+
+
+def choose():
+    names = saved()
+    rows = [(n, "preferences-desktop-workspaces") for n in names] + [("Save this workspace…", "document-save")]
+    got = lmux.menu(rows, "Enter: open  ·  Alt+Enter: edit  ·  Alt+Del: delete", "Saved workspaces",
+                    keys=("Alt+Return", "Alt+Delete"))
+    if not got:
+        return None
+    i, key = got
+    if i == len(names):
+        name = lmux.menu([(n, "") for n in names], "Type a name, or pick one to replace", "Name for this workspace", custom=True)
+        return save(name[0]) if name and name[0].strip() else None
+    if key == 1:
+        lmux.start("xdg-open", path(names[i]))
+        return None
+    if key == 2:
+        sure = lmux.menu([("Keep it", ""), (f"Delete “{names[i]}”", "edit-delete")], "Delete?", "")
+        if sure and sure[0] == 1:
+            os.unlink(path(names[i]))
+        return None
+    return reopen(names[i])
+
+
+def main(args):
+    if not args:
+        said = choose()
+        if said:
+            lmux.notify("Workspaces", said, "preferences-desktop-workspaces")
+    elif args == ["list"]:
+        print("\n".join(saved()))
+    elif len(args) >= 2 and args[0] in ("save", "open", "edit", "delete"):
+        name = " ".join(args[1:])
+        if args[0] == "save":
+            print(save(name))
+        elif args[0] == "open":
+            print(reopen(name))
+        elif name not in saved():
+            sys.exit(f"There is no saved workspace called “{name}”.")
+        elif args[0] == "edit":
+            lmux.start("xdg-open", path(name))
+        else:
+            os.unlink(path(name))
+    else:
+        sys.exit(__doc__)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

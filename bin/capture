@@ -1,0 +1,522 @@
+#!/usr/bin/python3
+"""Screenshots, text from the screen, and recordings.
+
+  capture            choose what to do; while recording, stop and save instead
+  capture area       select an area, then draw on it, copy it or save it
+  capture screen     the same with the whole screen
+  capture text       select an area and copy the text in it
+  capture record [area|screen]
+  capture stop
+
+Add --delay SECONDS to wait first, for example to open a menu that should be in the picture. --delay alone uses the
+number chosen in the menu. Running capture again during the countdown cancels it.
+
+Pictures go to the Pictures folder and recordings, without sound, to the Videos folder.
+"""
+import math
+import os
+import signal
+import subprocess
+import sys
+import time
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"))
+import lmux  # noqa: E402
+from gi.repository import Gdk, GdkPixbuf, GLib, Gtk  # noqa: E402
+
+STATE = lmux.runtime("recording")  # ffmpeg's process id and the file it writes
+DELAY = lmux.CONFIG + "/capture-delay"
+LONGEST = 600
+COLOURS = {"Red": (.93, .2, .2), "Yellow": (1, .8, 0), "Blue": (.04, .52, 1), "Black": (0, 0, 0)}
+
+
+def shot():
+    root = Gdk.get_default_root_window()
+    return Gdk.pixbuf_get_from_window(root, 0, 0, root.get_width(), root.get_height())
+
+
+def new_file(folder, kind, ext):
+    where = GLib.get_user_special_dir(folder) or lmux.HOME
+    os.makedirs(where, exist_ok=True)
+    return f"{where}/{kind} {time.strftime('%Y-%m-%d %H.%M.%S')}.{ext}"
+
+
+def to_clipboard(pixbuf):
+    p = subprocess.Popen(["xclip", "-selection", "clipboard", "-t", "image/png"], stdin=subprocess.PIPE,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    p.communicate(pixbuf.save_to_bufferv("png", ["compression"], ["1"])[1])
+
+
+# --- waiting ---
+
+def seconds(text):
+    """A delay that makes sense, or None."""
+    text = str(text).strip()
+    return int(text) if text.isascii() and text.isdigit() and 1 <= int(text) <= LONGEST else None
+
+
+def delay():
+    try:
+        with open(DELAY, encoding="utf-8") as f:
+            return seconds(f.read()) or 5
+    except OSError:
+        return 5
+
+
+def in_words(n):
+    return f"{n} second" + "s" * (n != 1)
+
+
+def choose_delay():
+    """Ask for the delay and remember it."""
+    usual, now = [3, 5, 10, 30], delay()
+    got = lmux.menu([(in_words(n), "appointment-soon") for n in usual] + [("Another number", "accessories-text-editor")],
+                    f"Now {in_words(now)}", "Delay", selected=usual.index(now) if now in usual else len(usual))
+    if not got:
+        return
+    n = usual[got[0]] if got[0] < len(usual) else None
+    if not n:
+        got = lmux.menu([], f"1 to {LONGEST}, then Enter", "Seconds to wait", lines=1, custom=True)
+        if not got:
+            return
+        n = seconds(got[0])
+        if not n:
+            return lmux.notify("Delay not changed", f"Type a whole number from 1 to {LONGEST}.", "dialog-warning")
+    os.makedirs(lmux.CONFIG, exist_ok=True)
+    with open(DELAY, "w", encoding="utf-8") as f:
+        f.write(f"{n}\n")
+
+
+def count_down(n):
+    """Wait with a number in the corner. It takes no focus or clicks, so menus stay open, and it is gone before the picture."""
+    lock = lmux.only_one("capture-wait")
+    if not lock:
+        return False
+    w = Gtk.Window(type=Gtk.WindowType.POPUP, title="Countdown")
+    visual = w.get_screen().get_rgba_visual()
+    if visual:
+        w.set_visual(visual)
+    lmux.style(w)
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, margin=14)
+    number, hint = Gtk.Label(), Gtk.Label(label="Super+Print cancels")
+    hint.get_style_context().add_class("dim")
+    box.add(number)
+    box.add(hint)
+    w.add(box)
+    display = w.get_display()
+    area = (display.get_primary_monitor() or display.get_monitor(0)).get_workarea()
+    w.connect("size-allocate", lambda _, a: w.move(area.x + area.width - a.width - 24, area.y + area.height - a.height - 24))
+    w.connect("realize", lambda _: w.get_window().set_pass_through(True))
+    end = time.monotonic() + n
+
+    def tick():
+        left = end - time.monotonic()
+        if left <= .35:  # time for it to fade away
+            w.hide()
+            GLib.timeout_add(max(1, int(left * 1000)), Gtk.main_quit)
+            return False
+        number.set_markup(f'<span size="30000" weight="bold">{math.ceil(left)}</span>')
+        return True
+    tick()
+    w.show_all()
+    GLib.timeout_add(100, tick)
+    Gtk.main()
+    w.destroy()
+    lock.close()
+    return True
+
+
+# --- choosing an area ---
+
+class Select(Gtk.Window):
+    """The whole screen, frozen and darkened. Drag a box; Esc cancels."""
+
+    def __init__(self, picture):
+        super().__init__(type=Gtk.WindowType.POPUP)
+        self.picture, self.a, self.b, self.result = picture, None, None, None
+        self.move(0, 0)
+        self.set_default_size(picture.get_width(), picture.get_height())
+        self.set_app_paintable(True)
+        self.add_events(Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.BUTTON_RELEASE_MASK | Gdk.EventMask.POINTER_MOTION_MASK
+                        | Gdk.EventMask.KEY_PRESS_MASK)
+        self.connect("draw", self.paint)
+        self.connect("button-press-event", self.down)
+        self.connect("motion-notify-event", self.drag)
+        self.connect("button-release-event", self.up)
+        self.connect("key-press-event", lambda _, e: e.keyval == Gdk.KEY_Escape and Gtk.main_quit())
+
+    def box(self):
+        (ax, ay), (bx, by) = self.a, self.b
+        return int(min(ax, bx)), int(min(ay, by)), int(abs(ax - bx)), int(abs(ay - by))
+
+    def paint(self, _, cr):
+        Gdk.cairo_set_source_pixbuf(cr, self.picture, 0, 0)
+        cr.paint()
+        cr.set_source_rgba(0, 0, 0, .45)
+        cr.paint()
+        if self.a and self.b:
+            x, y, w, h = self.box()
+            cr.rectangle(x, y, w, h)
+            cr.clip_preserve()
+            Gdk.cairo_set_source_pixbuf(cr, self.picture, 0, 0)
+            cr.paint()
+            cr.reset_clip()
+            cr.rectangle(x - 1, y - 1, w + 2, h + 2)
+            cr.set_source_rgb(.04, .52, 1)
+            cr.set_line_width(2)
+            cr.stroke()
+
+    def down(self, _, e):
+        if e.button != 1:
+            Gtk.main_quit()
+        self.a = self.b = (e.x, e.y)
+
+    def drag(self, _, e):
+        if self.a:
+            old = self.box()
+            self.b = (e.x, e.y)
+            for x, y, w, h in old, self.box():
+                self.queue_draw_area(x - 4, y - 4, w + 8, h + 8)
+
+    def up(self, _, e):
+        if self.a:
+            self.b = (e.x, e.y)
+            if self.box()[2] > 4 and self.box()[3] > 4:
+                self.result = self.box()
+            Gtk.main_quit()
+
+
+def take(w, close_menus, cursor=None):
+    """Give a window all mouse and keyboard input. An open menu holds on to them; close_menus presses Esc until it lets go."""
+    seat = w.get_display().get_default_seat()
+    for i in range(40):  # the menu or shortcut key may still hold the keyboard
+        if seat.grab(w.get_window(), Gdk.SeatCapabilities.ALL, True, cursor, None, None) == Gdk.GrabStatus.SUCCESS:
+            return seat
+        if close_menus and i % 5 == 1:
+            lmux.press("Escape")
+        time.sleep(.05)
+    return None
+
+
+def close_menus():
+    w = Gtk.Window(type=Gtk.WindowType.POPUP)
+    w.move(-10, -10)
+    w.set_default_size(1, 1)
+    w.show()
+    seat = take(w, True)
+    if seat:
+        seat.ungrab()
+    w.destroy()
+
+
+def select(picture, delayed=False):
+    w = Select(picture)
+    w.show_all()
+    seat = take(w, delayed, Gdk.Cursor.new_from_name(w.get_display(), "crosshair"))
+    if not seat:
+        w.destroy()
+        return None
+    Gtk.main()
+    seat.ungrab()
+    w.destroy()
+    while Gtk.events_pending():
+        Gtk.main_iteration()
+    return w.result
+
+
+# --- drawing on a picture ---
+
+class Editor(Gtk.Window):
+    TOOLS = ["Arrow", "Box", "Pen", "Text", "Blur"]
+
+    def __init__(self, picture):
+        super().__init__(title="Screenshot", type_hint=Gdk.WindowTypeHint.DIALOG)
+        lmux.style(self)
+        self.picture, self.marks, self.mark = picture, [], None
+        self.tool, self.colour = "Arrow", COLOURS["Red"]
+        w, h = picture.get_width(), picture.get_height()
+        area = self.get_display().get_monitor(0).get_workarea()
+        self.scale = min(1, (area.width * .85) / w, (area.height * .8) / h)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, margin=12)
+        self.add(box)
+        bar = Gtk.Box(spacing=6)
+        box.add(bar)
+        first = None
+        for t in self.TOOLS:
+            tool = Gtk.RadioButton.new_with_label_from_widget(first, t)
+            tool.set_mode(False)
+            tool.connect("toggled", lambda b, t=t: b.get_active() and setattr(self, "tool", t))
+            first = first or tool
+            bar.add(tool)
+        colour = Gtk.ComboBoxText()
+        for c in COLOURS:
+            colour.append(c, c)
+        colour.set_active_id("Red")
+        colour.connect("changed", lambda c: setattr(self, "colour", COLOURS[c.get_active_id()]))
+        bar.add(colour)
+        for text, do in ("Undo", self.undo), ("Copy", self.copy), ("Save", self.save):
+            b = Gtk.Button(label=text)
+            b.connect("clicked", lambda _, do=do: do())
+            bar.pack_start(b, False, False, 0)
+        self.board = Gtk.DrawingArea(halign=Gtk.Align.CENTER)
+        self.board.set_size_request(max(1, int(w * self.scale)), max(1, int(h * self.scale)))
+        self.board.add_events(Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.BUTTON_RELEASE_MASK | Gdk.EventMask.BUTTON1_MOTION_MASK)
+        self.board.connect("draw", lambda _, cr: (cr.scale(self.scale, self.scale), self.paint(cr)) and False)
+        self.board.connect("button-press-event", self.down)
+        self.board.connect("motion-notify-event", self.drag)
+        self.board.connect("button-release-event", self.up)
+        box.add(self.board)
+        box.add(Gtk.Label(label="Enter: copy and close  ·  Ctrl+S: save  ·  Ctrl+Z: undo  ·  Esc: discard"))
+        box.get_children()[-1].get_style_context().add_class("dim")
+        self.connect("key-press-event", self.key)
+        self.connect("destroy", Gtk.main_quit)
+
+    def key(self, _, e):
+        ctrl = e.state & Gdk.ModifierType.CONTROL_MASK
+        typing = self.mark and self.mark[0] == "Text"
+        if e.keyval == Gdk.KEY_Escape:
+            if typing:
+                self.mark = None
+            else:
+                self.destroy()
+        elif ctrl and e.keyval == Gdk.KEY_s:
+            self.save()
+        elif ctrl and e.keyval == Gdk.KEY_c:
+            self.copy()
+        elif ctrl and e.keyval == Gdk.KEY_z:
+            self.undo()
+        elif e.keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter):
+            if typing:
+                self.finish()
+            else:
+                self.copy()
+        elif typing and e.keyval == Gdk.KEY_BackSpace:
+            self.mark[3] = self.mark[3][:-1]
+        elif typing and not ctrl and Gdk.keyval_to_unicode(e.keyval) >= 32:
+            self.mark[3] += chr(Gdk.keyval_to_unicode(e.keyval))
+        else:
+            return False
+        self.board.queue_draw()
+        return True
+
+    # A mark is [tool, colour, points, text], in the picture's own pixels.
+    def down(self, _, e):
+        self.finish()
+        self.mark = [self.tool, self.colour, [(e.x / self.scale, e.y / self.scale)] * 2, ""]
+        self.board.queue_draw()
+
+    def drag(self, _, e):
+        if self.mark and self.mark[0] != "Text":
+            at = (e.x / self.scale, e.y / self.scale)
+            if self.mark[0] == "Pen":
+                self.mark[2].append(at)
+            else:
+                self.mark[2][1] = at
+            self.board.queue_draw()
+
+    def up(self, *_):
+        if self.mark and self.mark[0] != "Text":
+            self.finish()
+
+    def finish(self):
+        m, self.mark = self.mark, None
+        if m and (m[3] if m[0] == "Text" else math.dist(m[2][0], m[2][-1]) > 3 or len(m[2]) > 3):
+            self.marks.append(m)
+
+    def undo(self):
+        self.mark = None
+        if self.marks:
+            self.marks.pop()
+        self.board.queue_draw()
+
+    def paint(self, cr):
+        Gdk.cairo_set_source_pixbuf(cr, self.picture, 0, 0)
+        cr.paint()
+        thick = 4 if self.scale == 1 else 4 / self.scale
+        for tool, colour, pts, text in self.marks + ([self.mark] if self.mark else []):
+            (x1, y1), (x2, y2) = pts[0], pts[-1]
+            cr.set_source_rgb(*colour)
+            cr.set_line_width(thick)
+            cr.set_line_cap(1)
+            cr.set_line_join(1)
+            if tool == "Box":
+                cr.rectangle(min(x1, x2), min(y1, y2), abs(x2 - x1), abs(y2 - y1))
+                cr.stroke()
+            elif tool == "Pen":
+                cr.move_to(x1, y1)
+                for p in pts[1:]:
+                    cr.line_to(*p)
+                cr.stroke()
+            elif tool == "Arrow":
+                angle, head = math.atan2(y2 - y1, x2 - x1), thick * 5
+                cr.move_to(x1, y1)
+                cr.line_to(x2, y2)
+                for side in .5, -.5:
+                    cr.move_to(x2, y2)
+                    cr.line_to(x2 - head * math.cos(angle + side), y2 - head * math.sin(angle + side))
+                cr.stroke()
+            elif tool == "Text":
+                cr.select_font_face("Noto Sans", 0, 1)
+                cr.set_font_size(thick * 7)
+                cr.move_to(x1, y1)
+                cr.show_text(text + ("|" if self.mark and pts is self.mark[2] else ""))
+            elif tool == "Blur":  # redrawn from a few large squares, so the original cannot be read back
+                x, y = max(0, int(min(x1, x2))), max(0, int(min(y1, y2)))
+                w = min(self.picture.get_width(), int(max(x1, x2))) - x
+                h = min(self.picture.get_height(), int(max(y1, y2))) - y
+                if w > 1 and h > 1:
+                    part = self.picture.new_subpixbuf(x, y, w, h)
+                    small = part.scale_simple(max(1, w // 24), max(1, h // 24), GdkPixbuf.InterpType.BILINEAR)
+                    Gdk.cairo_set_source_pixbuf(cr, small.scale_simple(w, h, GdkPixbuf.InterpType.NEAREST), x, y)
+                    cr.rectangle(x, y, w, h)
+                    cr.fill()
+
+    def result(self):
+        import cairo
+        self.finish()
+        s = cairo.ImageSurface(cairo.FORMAT_RGB24, self.picture.get_width(), self.picture.get_height())
+        self.paint(cairo.Context(s))
+        return Gdk.pixbuf_get_from_surface(s, 0, 0, s.get_width(), s.get_height())
+
+    def copy(self):
+        to_clipboard(self.result())
+        self.destroy()
+
+    def save(self):
+        name = new_file(GLib.UserDirectory.DIRECTORY_PICTURES, "Screenshot", "png")
+        self.result().savev(name, "png", [], [])
+        lmux.notify("Screenshot saved", name, name)
+        self.destroy()
+
+
+def edit(picture):
+    e = Editor(picture)
+    e.show_all()
+    e.present_with_time(lmux.now())
+    Gtk.main()
+
+
+# --- text ---
+
+def text(part):
+    big = part.scale_simple(part.get_width() * 3, part.get_height() * 3, GdkPixbuf.InterpType.BILINEAR)
+    p = subprocess.run(["tesseract", "-", "-", "--psm", "6"], input=big.save_to_bufferv("png", ["compression"], ["1"])[1],
+                       stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    found = p.stdout.decode("utf-8", "replace").strip()
+    if not found:
+        return lmux.notify("No text found", "Try a slightly larger area.")
+    subprocess.run(["xclip", "-selection", "clipboard"], input=found.encode(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    lmux.notify("Text copied", found[:200], "edit-copy")
+
+
+# --- recording ---
+
+def recording():
+    """(process id, file) while a recording runs."""
+    try:
+        pid, name = open(STATE, encoding="utf-8").read().split("\n", 1)
+        with open(f"/proc/{pid}/comm", encoding="utf-8") as f:
+            if f.read().strip() == "ffmpeg":
+                return int(pid), name
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+def record(box):
+    x, y, w, h = box
+    name = new_file(GLib.UserDirectory.DIRECTORY_VIDEOS, "Recording", "mp4")
+    p = lmux.start("ffmpeg", "-nostdin", "-f", "x11grab", "-framerate", "30", "-video_size", f"{w // 2 * 2}x{h // 2 * 2}",
+                   "-i", f"{os.environ['DISPLAY']}+{x},{y}", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "20",
+                   "-pix_fmt", "yuv420p", "-movflags", "+faststart", name)
+    time.sleep(.7)
+    if p.poll() is not None:
+        return lmux.notify("Recording did not start", "ffmpeg could not capture the screen.", "dialog-error")
+    with open(STATE, "w", encoding="utf-8") as f:
+        f.write(f"{p.pid}\n{name}")
+    lmux.notify("Recording", "Press Super+Print to stop.", "media-record")
+
+
+def stop():
+    now = recording()
+    if not now:
+        return lmux.notify("Nothing is being recorded")
+    pid, name = now
+    os.kill(pid, signal.SIGINT)  # lets ffmpeg finish the file
+    for _ in range(300):
+        if not recording():
+            break
+        time.sleep(.1)
+    os.unlink(STATE)
+    lmux.notify("Recording saved", name, "video-x-generic")
+
+
+def main(args):
+    wait = 0
+    if "--delay" in args:
+        i = args.index("--delay")
+        given = args[i + 1] if len(args) > i + 1 and args[i + 1] not in ("area", "screen", "text", "record") else None
+        wait = delay() if given is None else seconds(given)
+        if not wait:
+            sys.exit(f"--delay takes a whole number from 1 to {LONGEST}")
+        args = args[:i] + args[i + (1 if given is None else 2):]
+    what = " ".join(args)
+    if not what:
+        lock = lmux.only_one("capture-wait")
+        if not lock:
+            return lmux.stop_other("capture-wait")
+        lock.close()
+        if recording():
+            return stop()
+        now = [("Select an area", "applets-screenshooter", "area"), ("Whole screen", "video-display", "screen"),
+               ("Copy text from an area", "edit-copy", "text"), ("Record an area", "media-record", "record area"),
+               ("Record the whole screen", "media-record", "record screen")]
+        n = 0
+        while True:
+            later = delay()
+            rows = now + [(f"Select an area after {in_words(later)}", "appointment-soon", "area"),
+                          (f"Whole screen after {in_words(later)}", "appointment-soon", "screen"),
+                          ("Change the delay", "preferences-system", "")]
+            got = lmux.menu([r[:2] for r in rows], f"Enter: start    Alt+D: start after {in_words(later)}", "Capture", ["Alt+d"], selected=n)
+            if not got:
+                return
+            n, key = got
+            what = rows[n][2]
+            if what:
+                break
+            choose_delay()
+            n = len(now)
+        if key or n >= len(now):
+            wait = later
+        time.sleep(.25)  # let the menu disappear from the picture
+    if what == "stop":
+        stop()
+    elif what in ("area", "screen", "text", "record", "record area", "record screen"):
+        if what.startswith("record") and recording():
+            return lmux.notify("Already recording", "Press Super+Print to stop.")
+        filming = what.startswith("record")
+        if wait and not filming and not count_down(wait):
+            return
+        lock = lmux.only_one("capture")
+        if not lock:
+            return
+        picture = shot()
+        if "screen" in what:
+            box = (0, 0, picture.get_width(), picture.get_height())
+            if wait and not filming:
+                close_menus()  # so that the editor gets the keyboard
+        else:
+            box = select(picture, delayed=wait and not filming)
+        if not box:
+            return
+        if filming:  # choose the area first, then wait
+            if wait and not count_down(wait):
+                return
+            return record(box)
+        part = picture.new_subpixbuf(*box)
+        text(part) if what == "text" else edit(part)
+    else:
+        sys.exit(__doc__)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

@@ -15,6 +15,8 @@ loadSettings();
 var spaces = {};    // desktop id -> { scope, app, ratio, moved, created }
 var saved = {};     // window id -> original geometry, for windows we tiled
 var floating = {};  // window id -> true when the user pulled it out
+var snapped = {};   // window id -> the place bin/snap gave it
+var sizes = {};     // window id -> its size before it was snapped, for when it is dragged away
 var order = [];     // window ids in tiling order
 var dragStart = {}; // window id -> geometry when an interactive move began
 var syncing = false;
@@ -57,6 +59,29 @@ function paused(w) {
     return w.minimized || w.fullScreen || (saved[idOf(w)] && w.maximizeMode !== 0);
 }
 
+// The Stage Manager strip is one of KWin's own windows and cannot reserve space, so it is
+// recognised by shape: as long as a screen edge, narrow, and against it.
+var strips = {}; // desktop id -> space taken at each edge, remembered while another desktop shows
+function freeArea(screen, desktop) {
+    var a = workspace.clientArea(KWin.PlacementArea, screen, desktop), id = String(desktop.id) + screen.name;
+    if (desktop === workspace.currentDesktop) {
+        strips[id] = { left: 0, right: 0, top: 0, bottom: 0 };
+        workspace.windowList().forEach(function (w) {
+            var g = w.frameGeometry;
+            if (w.managed || w.hidden || String(w.resourceClass).toLowerCase().indexOf("kwin") !== 0) return;
+            if (g.y === a.y && g.height === a.height && g.width <= a.width / 3) {
+                if (g.x === a.x) strips[id].left = g.width;
+                else if (g.x + g.width === a.x + a.width) strips[id].right = g.width;
+            } else if (g.x === a.x && g.width === a.width && g.height <= a.height / 3) {
+                if (g.y === a.y) strips[id].top = g.height;
+                else if (g.y + g.height === a.y + a.height) strips[id].bottom = g.height;
+            }
+        });
+    }
+    var s = strips[id] || { left: 0, right: 0, top: 0, bottom: 0 };
+    return { x: a.x + s.left, y: a.y + s.top, width: a.width - s.left - s.right, height: a.height - s.top - s.bottom };
+}
+
 function adopt(w) {
     var id = idOf(w);
     if (order.indexOf(id) < 0) order.push(id);
@@ -64,6 +89,8 @@ function adopt(w) {
     var mode = w.maximizeMode;
     if (w.tile) w.tile = null;
     if (mode !== 0) w.setMaximize(false, false);
+    delete snapped[id];
+    delete sizes[id];
     saved[id] = { geometry: copyRect(w.frameGeometry), maximize: mode };
 }
 
@@ -88,7 +115,7 @@ function sync() {
                 var shown = mine.filter(function (w) { return w.output === screen && !paused(w); });
                 shown.forEach(adopt);
                 shown.sort(function (a, b) { return order.indexOf(idOf(a)) - order.indexOf(idOf(b)); });
-                var rects = dwindle(shown.length, workspace.clientArea(KWin.PlacementArea, screen, desktop), gap, s.ratio);
+                var rects = dwindle(shown.length, freeArea(screen, desktop), gap, s.ratio);
                 shown.forEach(function (w, i) { w.frameGeometry = rects[i]; });
             });
         });
@@ -105,6 +132,26 @@ timer.singleShot = true;
 timer.interval = 40;
 timer.timeout.connect(sync);
 function later() { if (!syncing) timer.start(); }
+
+// Panels and docks can move or hide without KWin telling scripts, so look now and then.
+function areas() {
+    return workspace.desktops.map(function (d) {
+        if (space(d).scope === "off") return "";
+        return workspace.screens.map(function (s) {
+            var a = freeArea(s, d);
+            return [a.x, a.y, a.width, a.height].join();
+        }).join(" ");
+    }).join("|");
+}
+var lastAreas = "";
+var areaTimer = new QTimer();
+areaTimer.interval = 700;
+areaTimer.timeout.connect(function () {
+    var now = areas();
+    if (now !== lastAreas) later();
+    lastAreas = now;
+});
+areaTimer.start();
 
 // --- one-app mode: what happens to the other apps ---
 
@@ -183,13 +230,105 @@ function setScope(scope, others) {
     sync();
 }
 
+// --- snap layouts: bin/snap shows them, this side knows the windows and moves them ---
+
+function zonesOf(tile, found) { // the zones for dragging with Shift held, in percent
+    var n = tile.tiles ? tile.tiles.length : 0;
+    for (var i = 0; i < n; i++) zonesOf(tile.tiles[i], found);
+    var g = tile.relativeGeometry;
+    if (!n) found.push([g.x * 100, g.y * 100, g.width * 100, g.height * 100]);
+    return found;
+}
+
+function snapState(screen) {
+    var desktop = workspace.currentDesktop, active = workspace.activeWindow;
+    var area = freeArea(screen, desktop), s = strips[String(desktop.id) + screen.name], zones = [];
+    var staged = s.left + s.right + s.top + s.bottom > 0; // bringing back another app would end the stage
+    try { zones = zonesOf(workspace.tilingForScreen(screen.name).rootTile, []); } catch (e) { print("lmux-tiling: no zones: " + e); }
+    var windows = workspace.stackingOrder.slice().reverse().filter(function (w) {
+        return w.managed && w.normalWindow && !w.skipTaskbar && onDesktop(w, desktop) &&
+            (w.fullScreen || (w.moveable && w.resizeable)) && !(staged && w.minimized);
+    });
+    return { area: area, gap: gap, zones: zones, windows: windows.map(function (w) {
+        return { id: idOf(w), title: String(w.caption), app: appOf(w), desktop: String(w.desktopFileName || ""), active: w === active };
+    }) };
+}
+
+// `was`: the window's place before it was dragged, if it was
+function snapTo(id, zone, screen, was) {
+    var w = workspace.windowList().filter(function (x) { return idOf(x) === id; })[0];
+    if (!w) return;
+    if (!sizes[id]) sizes[id] = copyRect(saved[id] ? saved[id].geometry : was || w.frameGeometry);
+    floating[id] = true; // out of the tiling, like a window dropped in a zone
+    delete saved[id];
+    if (w.fullScreen) w.fullScreen = false;
+    if (w.minimized) w.minimized = false;
+    if (w.maximizeMode !== 0) w.setMaximize(false, false);
+    if (w.tile) w.tile = null;
+    var rect = zoneRect(zone, freeArea(screen, workspace.currentDesktop), gap);
+    w.frameGeometry = rect;
+    snapped[id] = rect;
+    workspace.raiseWindow(w);
+    workspace.activeWindow = w;
+    later();
+}
+
+function snap() {
+    var w = workspace.activeWindow, screen = w && w.normalWindow ? w.output : workspace.activeScreen;
+    callDBus("org.lmux.Snap", "/", "org.lmux.Snap", "Exchange", JSON.stringify(snapState(screen)), function (jobs) {
+        JSON.parse(jobs).forEach(function (j) { snapTo(j.id, j.zone, screen); });
+    });
+}
+
+// Zones for dragging with Shift held: each side whole, and its two quarters. They overlap; KWin takes the zone whose
+// middle is nearest the pointer, so the middle of a side gives the whole side.
+function sideZones() {
+    workspace.screens.forEach(function (screen) {
+        var root = workspace.tilingForScreen(screen.name).rootTile;
+        while (root.tiles.length > 0) root.tiles[0].remove();
+        [[0, 0, 0.5, 1], [0.5, 0, 0.5, 1], [0, 0, 0.5, 0.5], [0.5, 0, 0.5, 0.5], [0, 0.5, 0.5, 0.5], [0.5, 0.5, 0.5, 0.5]].forEach(function (z) {
+            root.split(0); // 0: floating
+            root.tiles[root.tiles.length - 1].relativeGeometry = { x: z[0], y: z[1], width: z[2], height: z[3] };
+        });
+    });
+}
+
+// Windows sharing the dragged edge move with it. Places are compared, since a window may not fill its place exactly.
+function resizeNeighbours(w, before, g) {
+    var id = idOf(w), old = snapped[id];
+    if (g.width === before.width && g.height === before.height) { // moved away
+        delete snapped[id];
+        var size = sizes[id], p = workspace.cursorPos;
+        delete sizes[id];
+        if (size) w.frameGeometry = { x: Math.round(p.x - (p.x - g.x) * size.width / g.width), y: g.y, width: size.width, height: size.height };
+        return;
+    }
+    var now = { x: old.x + g.x - before.x, y: old.y + g.y - before.y,
+        width: old.width + g.width - before.width, height: old.height + g.height - before.height };
+    snapped[id] = now;
+    workspace.windowList().forEach(function (o) {
+        var oid = idOf(o), at = snapped[oid];
+        if (o === w || !at || o.output !== w.output || o.desktops[0] !== w.desktops[0] ||
+            o.minimized || o.fullScreen || o.maximizeMode !== 0) return;
+        var to = followEdges(old, now, at, gap);
+        if (to.x === at.x && to.y === at.y && to.width === at.width && to.height === at.height) return;
+        snapped[oid] = to;
+        o.frameGeometry = to;
+    });
+}
+
 // --- events ---
 
 function dragDone(w) {
     var id = idOf(w), before = dragStart[id];
     delete dragStart[id];
-    if (!before || !saved[id]) return;
     var g = w.frameGeometry;
+    if (before && w.tile && w.tile !== before.tile) { // dropped in one of KWin's zones, or at a screen edge
+        var z = w.tile.relativeGeometry;
+        return snapTo(id, [z.x * 100, z.y * 100, z.width * 100, z.height * 100], w.output, before);
+    }
+    if (before && snapped[id]) return resizeNeighbours(w, before, g);
+    if (!before || !saved[id]) return;
     var moved = g.x !== before.x || g.y !== before.y;
     var resized = g.width !== before.width || g.height !== before.height;
     if (moved && !resized) {
@@ -206,7 +345,10 @@ function watch(w) {
     w.fullScreenChanged.connect(later);
     w.maximizedChanged.connect(later);
     w.outputChanged.connect(later);
-    w.interactiveMoveResizeStarted.connect(function () { dragStart[idOf(w)] = copyRect(w.frameGeometry); });
+    w.interactiveMoveResizeStarted.connect(function () { 
+        dragStart[idOf(w)] = copyRect(w.frameGeometry);
+        dragStart[idOf(w)].tile = w.tile;
+    });
     w.interactiveMoveResizeFinished.connect(function () { dragDone(w); });
 }
 
@@ -215,6 +357,8 @@ function removed(w) {
     if (i >= 0) order.splice(i, 1);
     delete saved[id];
     delete floating[id];
+    delete snapped[id];
+    delete sizes[id];
     delete dragStart[id];
     // One-app mode ends with the app's last window, so moved windows come home.
     workspace.desktops.slice().forEach(function (d) {
@@ -273,6 +417,12 @@ registerShortcut("lmux Tile App", "Tiling: current app only", "Meta+Alt+C", func
 registerShortcut("lmux Tile App Alternate", "Tiling: current app only, other apps handled the other way", "Meta+Alt+Shift+C",
     function () { setScope("app", othersDefault === "move" ? "leave" : "move"); });
 registerShortcut("lmux Tile Off", "Tiling: off", "Meta+Alt+O", function () { setScope("off"); });
+registerShortcut("lmux Retile", "Tiling: arrange again", "", function () { // for bin/workspace, once it has placed windows
+    members(workspace.currentDesktop).forEach(function (w) { if (w.maximizeMode !== 0) w.setMaximize(false, false); });
+    sync();
+});
+registerShortcut("lmux Snap", "Tiling: snap layouts", "", snap); // for bin/snap
+registerShortcut("lmux Side Zones", "Tiling: drag zones for halves and quarters", "", sideZones); // for scripts/setup-extras.sh
 registerShortcut("lmux Float", "Tiling: float or tile this window", "Meta+Alt+F", toggleFloat);
 registerShortcut("lmux Ratio Grow", "Tiling: larger first window", "Meta+Alt+=", function () { changeRatio(0.05); });
 registerShortcut("lmux Ratio Shrink", "Tiling: smaller first window", "Meta+Alt+-", function () { changeRatio(-0.05); });

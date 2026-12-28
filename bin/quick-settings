@@ -1,0 +1,272 @@
+#!/usr/bin/python3
+"""Sound, network, night light, desktop switches and power in one small window. Esc closes it."""
+import os
+import re
+import sys
+import threading
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"))
+import lmux  # noqa: E402
+from gi.repository import Gdk, GLib, Gtk  # noqa: E402
+
+run = lmux.run
+
+
+# --- what the system says and how to change it ---
+
+def volume():
+    m = re.search(r"([\d.]+)(.*MUTED)?", run("wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"))
+    return (float(m[1]), bool(m[2])) if m else None
+
+
+def outputs():
+    """[(id, name, is default)]"""
+    text, out, inside = run("wpctl", "status"), [], False
+    for line in text.split("\n"):
+        if "Sinks:" in line:
+            inside = True
+        elif inside:
+            m = re.search(r"(\*)?\s+(\d+)\.\s+(.*?)\s*(\[vol.*)?$", line)
+            if not m:
+                break
+            out.append((m[2], m[3], bool(m[1])))
+    names = [n for _, n, _ in out]  # drop the sound card's name when every output starts with it
+    skip = len(os.path.commonprefix(names)) if len(names) > 1 else 0
+    skip = names[0].rfind(" ", 0, skip) + 1 if skip and names else 0
+    return [(i, n[skip:] or n, d) for i, n, d in out]
+
+
+def brightness():
+    """(device, level) for the laptop's own screen, if it is switched on."""
+    base = "/sys/class/backlight"
+    try:
+        device = sorted(os.listdir(base))[0]
+        if not re.search(r"^eDP\S* connected.* \d+x\d+\+", run("xrandr"), re.M):
+            return None
+        read = lambda n: int(open(f"{base}/{device}/{n}").read())
+        return device, read("brightness") / read("max_brightness"), read("max_brightness")
+    except (OSError, IndexError, ValueError):
+        return None
+
+
+def set_brightness(device, value, most):
+    run("busctl", "call", "org.freedesktop.login1", "/org/freedesktop/login1/session/auto", "org.freedesktop.login1.Session",
+        "SetBrightness", "ssu", "backlight", device, str(max(1, round(value * most))))
+
+
+def xf(channel, prop):
+    return run("xfconf-query", "-c", channel, "-p", prop)
+
+
+def night():
+    return run("kreadconfig6", "--file", "kwinrc", "--group", "NightColor", "--key", "Active") == "true"
+
+
+def warmth():
+    return int(run("kreadconfig6", "--file", "kwinrc", "--group", "NightColor", "--key", "NightTemperature", "--default", "4500") or 4500)
+
+
+def set_night(on=None, kelvin=None):
+    put = lambda k, v: run("kwriteconfig6", "--file", "kwinrc", "--group", "NightColor", "--key", k, v)
+    if on is not None:
+        put("Active", "true" if on else "false")
+        if not run("kreadconfig6", "--file", "kwinrc", "--group", "NightColor", "--key", "Mode"):
+            put("Mode", "Constant")  # on means on; KWin's own default waits for sunset
+    if kelvin:
+        put("NightTemperature", str(int(kelvin)))
+    run("busctl", "--user", "call", "org.kde.KWin", "/KWin", "org.kde.KWin", "reconfigure")
+
+
+def own(name):
+    return lambda: run(f"{lmux.BIN}/{name}", "status") == "on"
+
+
+def stage_on():
+    return "IsViewable" in run("xwininfo", "-name", "lmux-stage")
+
+
+# label, icon, state (None: not available), change
+SWITCHES = [
+    ("Wi-Fi", "network-wireless", lambda: {"enabled": True, "disabled": False}.get(run("nmcli", "radio", "wifi")),
+     lambda on: run("nmcli", "radio", "wifi", "on" if on else "off")),
+    ("Bluetooth", "bluetooth", lambda: {"yes": True, "no": False}.get((re.findall(r"Powered: (\w+)", run("bluetoothctl", "show")) or [""])[0]),
+     lambda on: run("bluetoothctl", "power", "on" if on else "off")),
+    ("Do not disturb", "notification-disabled", lambda: xf("xfce4-notifyd", "/do-not-disturb") == "true",
+     lambda on: run("xfconf-query", "-c", "xfce4-notifyd", "-p", "/do-not-disturb", "-n", "-t", "bool", "-s", "true" if on else "false")),
+    ("Night light", "weather-clear-night", night, set_night),
+    ("Focus mode", "view-fullscreen", own("focus-mode"), lambda on: run(f"{lmux.BIN}/focus-mode", "on" if on else "off")),
+    ("Stage Manager", "view-app-grid", stage_on, lambda on: lmux.kwin_action("lmux Stage Manager")),
+    ("Dock", "user-desktop", own("dock"), lambda on: run(f"{lmux.BIN}/dock", "on" if on else "off", timeout=30)),
+    ("Mac look", "preferences-desktop-theme", own("mac-look"), lambda on: run(f"{lmux.BIN}/mac-look", "on" if on else "off", timeout=30)),
+]
+MORE = [("Sound", ["pavucontrol"]), ("Networks", ["nm-connection-editor"]), ("Bluetooth", ["blueman-manager"]),
+        ("Displays", ["xfce4-display-settings"])]
+POWER = [  # label, icon, command, ask first
+    ("Lock", "system-lock-screen", ["xflock4"], False), ("Sleep", "system-suspend", ["xfce4-session-logout", "--suspend"], False),
+    ("Log out", "system-log-out", ["xfce4-session-logout", "--logout"], True),
+    ("Restart", "system-reboot", ["xfce4-session-logout", "--reboot"], True),
+    ("Shut down", "system-shutdown", ["xfce4-session-logout", "--halt"], True),
+]
+
+
+class Panel(Gtk.Window):
+    def __init__(self):
+        super().__init__(title="Quick settings", decorated=False, resizable=False, skip_taskbar_hint=True, skip_pager_hint=True,
+                         type_hint=Gdk.WindowTypeHint.DIALOG)
+        self.set_keep_above(True)
+        visual = self.get_screen().get_rgba_visual()
+        if visual:
+            self.set_visual(visual)
+        lmux.style(self)
+        self.box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin=18)
+        self.add(self.box)
+        self.busy, self.waiting = False, {}
+        self.sound()
+        self.screen_light()
+        self.switches()
+        self.row([self.button(t, None, lambda _, c=c: self.leave(c)) for t, c in MORE if GLib.find_program_in_path(c[0])])
+        self.power()
+        self.connect("key-press-event", lambda _, e: e.keyval == Gdk.KEY_Escape and Gtk.main_quit())
+        self.connect("destroy", Gtk.main_quit)
+        self.connect("focus-out-event", lambda *_: GLib.timeout_add(150, self.lost) and False)
+        self.connect("size-allocate", lambda _, a: self.corner(a))
+
+    def lost(self):
+        if not self.is_active() and not self.busy and not any(w.get_mapped() for w in Gtk.Window.list_toplevels() if w is not self):
+            Gtk.main_quit()
+        return False
+
+    def corner(self, size):  # top right, under the panel
+        area = self.get_display().get_monitor_at_point(0, 0).get_workarea()
+        self.move(area.x + area.width - size.width - 12, area.y + 12)
+
+    # -- pieces --
+    def button(self, text, icon, do):
+        b = Gtk.Button(label=text, hexpand=True)
+        if icon:
+            b.set_image(Gtk.Image.new_from_icon_name(icon, Gtk.IconSize.LARGE_TOOLBAR))
+            b.set_always_show_image(True)
+            b.set_image_position(Gtk.PositionType.TOP)
+        b.connect("clicked", do)
+        return b
+
+    def row(self, items):
+        r = Gtk.Box(spacing=8, homogeneous=True)
+        for i in items:
+            r.add(i)
+        self.box.add(r)
+        return r
+
+    def later(self, name, do, *args):  # a slider sends many values; only the last one counts
+        if name in self.waiting:
+            GLib.source_remove(self.waiting[name])
+        self.waiting[name] = GLib.timeout_add(60, lambda: (self.waiting.pop(name), do(*args)) and False)
+
+    def slider(self, text, low, high, step, value, do):
+        r = Gtk.Box(spacing=12)
+        r.pack_start(Gtk.Label(label=text, xalign=0, width_chars=11), False, False, 0)
+        s = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, low, high, step)
+        s.set_draw_value(False)
+        s.set_value(value)
+        s.connect("value-changed", lambda x: self.later(text, do, x.get_value()))
+        s.set_size_request(260, -1)
+        r.pack_start(s, True, True, 0)
+        self.box.add(r)
+        return r
+
+    def sound(self):
+        now = volume()
+        if not now:
+            return
+        r = self.slider("Volume", 0, 100, 2, now[0] * 100,
+                        lambda v: run("wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", f"{v / 100:.2f}"))
+        mute = Gtk.ToggleButton(label="Mute", active=now[1])
+        mute.connect("toggled", lambda b: run("wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "1" if b.get_active() else "0"))
+        r.add(mute)
+        found = outputs()
+        if len(found) > 1:
+            pick = Gtk.ComboBoxText()
+            for i, name, _ in found:
+                pick.append(i, name)
+            pick.set_active_id(next((i for i, _, d in found if d), None))
+            pick.connect("changed", lambda c: run("wpctl", "set-default", c.get_active_id()))
+            r = Gtk.Box(spacing=12)
+            r.pack_start(Gtk.Label(label="Output", xalign=0, width_chars=11), False, False, 0)
+            r.pack_start(pick, True, True, 0)
+            self.box.add(r)
+
+    def screen_light(self):
+        now = brightness()
+        if now:
+            self.slider("Brightness", 1, 100, 1, now[1] * 100, lambda v: set_brightness(now[0], v / 100, now[2]))
+
+    def switches(self):
+        grid = Gtk.Grid(row_spacing=8, column_spacing=8, column_homogeneous=True)
+        self.box.add(grid)
+        self.warm = None
+        shown = 0
+        for text, icon, state, change in SWITCHES:
+            now = state()
+            if now is None:
+                continue
+            b = self.button(text, icon, lambda *_: None)
+            b.on = now
+            self.paint(b)
+            b.connect("clicked", self.flip, text, change)
+            grid.attach(b, shown % 4, shown // 4, 1, 1)
+            shown += 1
+        self.warm = self.slider("Warmth", 0, 100, 5, (6500 - warmth()) / 45, lambda v: set_night(kelvin=6500 - v * 45))
+        self.warm.set_no_show_all(True)
+        self.warm.set_visible(night())
+        for c in self.warm.get_children():
+            c.show()
+
+    def paint(self, b):
+        (b.get_style_context().add_class if b.on else b.get_style_context().remove_class)("on")
+
+    def flip(self, b, text, change):
+        b.on = not b.on
+        self.paint(b)
+        if text == "Night light":
+            self.warm.set_visible(b.on)
+        b.set_sensitive(False)
+        self.busy = True
+
+        def work():
+            change(b.on)
+            GLib.idle_add(done)
+
+        def done():
+            self.busy = False
+            b.set_sensitive(True)
+        threading.Thread(target=work, daemon=True).start()
+
+    def power(self):
+        def press(b, text, command, ask):
+            if ask and not getattr(b, "sure", False):
+                b.sure = True
+                b.set_label("Sure?")
+                b.get_style_context().add_class("warn")
+
+                def forget():
+                    b.sure = False
+                    b.set_label(text)
+                    b.get_style_context().remove_class("warn")
+                GLib.timeout_add(4000, forget)
+                return
+            self.leave(command)
+        self.row([self.button(t, i, lambda b, t=t, c=c, a=a: press(b, t, c, a)) for t, i, c, a in POWER])
+
+    def leave(self, command):
+        lmux.start(*command)
+        Gtk.main_quit()
+
+
+if __name__ == "__main__":
+    lock = lmux.only_one("quick-settings")
+    if not lock:  # the key closes it again
+        lmux.stop_other("quick-settings")
+        sys.exit()
+    p = Panel()
+    p.show_all()
+    p.present_with_time(lmux.now())
+    Gtk.main()

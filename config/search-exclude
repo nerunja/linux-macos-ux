@@ -1,0 +1,9 @@
+# Left out of file search, along with everything hidden.
+# A bare name matches at any depth; a path is relative to your home folder.
+node_modules
+__pycache__
+site-packages
+venv
+target
+snap
+Android

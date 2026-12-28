@@ -9,7 +9,10 @@ import sys
 CONFIG = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
 THEME = CONFIG + "/linux-macos-ux/shortcuts.rasi"
 NAMES = {  # command -> what to call it
-    "bin/spotlight": "Search apps and windows", "bin/shortcuts": "This list",
+    "bin/spotlight": "Search apps and windows", "bin/spotlight --files": "Search files", "bin/shortcuts": "This list",
+    "bin/snap": "Snap layouts", "bin/clipboard": "Clipboard history", "bin/workspace": "Saved workspaces", "bin/quick-settings": "Quick settings and power",
+    "bin/capture": "Screenshot, copy text or record", "bin/focus-mode toggle": "Focus mode on or off",
+    **{f"bin/jump {n}": f"Go to app {n} in the dock" for n in range(1, 10)},
     "xflock4": "Lock screen", "xkill": "Force-close a window by clicking it", "xfrun4": "Run a command",
     "xfce4-appfinder": "App finder", "xfce4-popup-whiskermenu": "Applications menu",
     "xfce4-popup-applicationsmenu": "Classic applications menu",
@@ -24,6 +27,7 @@ KEYS = {"Primary": "Ctrl", "Meta": "Super", "PgUp": "Page Up", "PgDown": "Page D
         "Page_Up": "Page Up", "Page_Down": "Page Down", "space": "Space"}
 WORDS = {  # KWin's wording -> plainer wording
     "Toggle Grid View": "Show all workspaces", "Peek at Desktop": "Show the desktop",
+    "Toggle Tiles Editor": "Edit zones (drop windows with Shift held)",
     "Toggle Present Windows (All desktops)": "Show windows from all workspaces",
     "Toggle Present Windows (Current desktop)": "Show windows on this workspace",
     "Toggle Present Windows (Window class)": "Show the current app's windows",
@@ -35,7 +39,7 @@ WORDS = {  # KWin's wording -> plainer wording
     **{f"Window One Desktop {d}": f"Move window one workspace {d.split()[-1].lower()}" for d in ("Up", "Down", "to the Left", "to the Right")},
     **{f"Switch to Desktop {n}": f"Go to workspace {n}" for n in range(1, 26)},
 }
-ORDER = ["Tiling", "Scratchpad", "Workspaces", "Windows", "Apps"]
+ORDER = ["Tiling", "Stage", "Scratchpad", "Workspaces", "Windows", "Apps"]
 
 
 def pretty(keys):
@@ -49,6 +53,8 @@ def group(name):
         return "Tiling", name[8:]
     if name.startswith("Scratchpad: "):
         return "Scratchpad", name[12:]
+    if name.startswith("Stage Manager: "):
+        return "Stage", "Stage Manager " + name[15:]
     name = WORDS.get(name, name)
     if "workspace" in name:
         return "Workspaces", name

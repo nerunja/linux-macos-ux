@@ -1,0 +1,13 @@
+/* File search: the same look, wider, with its own label. */
+@import "spotlight.rasi"
+window { width: 1000px; }
+inputbar { children: [ entry, textbox-hint, icon-settings ]; }
+entry {
+  placeholder: "Search files";
+}
+textbox-hint {
+  content: "Ctrl+Space: look  ·  Alt+Enter: folder  ·  Tab: apps";
+}
+element-text {
+  font: "Noto Sans 14";
+}

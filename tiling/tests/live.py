@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Drive the tiling script in a real KWin on a private X display and D-Bus session.
 Usage: live.py [scenario ...]   (each scenario gets its own KWin)"""
-import json, os, re, shutil, signal, subprocess, sys, tempfile, time
+import fcntl, json, os, re, shutil, signal, subprocess, sys, tempfile, time
 from concurrent.futures import ThreadPoolExecutor
 HERE = os.path.dirname(os.path.abspath(__file__))
 KGA = "/usr/lib/x86_64-linux-gnu/libexec/kglobalacceld"
@@ -15,17 +15,21 @@ class Session:
         os.mkdir(run, 0o700)
         subprocess.run([HERE + "/../build.sh", data + "/kwin/scripts/lmux-tiling"], check=True)
         subprocess.run([HERE + "/../../desk/build.sh", data + "/kwin/scripts/lmux-desk"], check=True)
+        shutil.copytree(HERE + "/../../stage/package", data + "/kwin/scripts/lmux-stage")
         keys = "\n".join(f"{k}={v}" for k, v in config.items())
         open(cfg + "/kwinrc", "w").write(
-            f"[Plugins]\nlmux-tilingEnabled=true\nlmux-deskEnabled=true\n[Desktops]\nNumber=4\n[Script-lmux-tiling]\n{keys}\n")
+            f"[Plugins]\nlmux-tilingEnabled=true\nlmux-deskEnabled=true\nlmux-stageEnabled=true\n[Desktops]\nNumber=4\n[Script-lmux-tiling]\n{keys}\n")
+        turn = open(os.path.join(tempfile.gettempdir(), f"lmux-tests-{os.getuid()}.lock"), "w")
+        fcntl.flock(turn, fcntl.LOCK_EX)  # displays started together can clash over a number
         r, w = os.pipe()
-        self.start(["Xvfb", "-displayfd", str(w), "-screen", "0", "1600x1000x24", "-nolisten", "tcp"], os.environ, pass_fds=(w,))
+        self.start(["Xvfb", "-displayfd", str(w), "-screen", "0", "1600x1000x24", "-nolisten", "tcp", "-noreset"], os.environ, pass_fds=(w,), stderr=open(self.dir + "/xvfb.log", "w"))
         os.close(w)
-        display = os.read(r, 20).decode().strip(); os.close(r)
+        display = os.fdopen(r).readline().strip(); turn.close()
         self.env = {k: v for k, v in os.environ.items() if not re.match("KDE|QT_|SESSION_|WAYLAND|DBUS|XAUTH", k)}
         self.env.update(DISPLAY=":" + display, HOME=self.dir, XDG_CONFIG_HOME=cfg, XDG_DATA_HOME=data,
                         XDG_CACHE_HOME=self.dir + "/cache", XDG_RUNTIME_DIR=run, XDG_SESSION_TYPE="x11",
-                        QT_QPA_PLATFORM="xcb", LIBGL_ALWAYS_SOFTWARE="1", GDK_BACKEND="x11", NO_AT_BRIDGE="1")
+                        QT_QPA_PLATFORM="xcb", KDE_DEBUG="1",  # a crash is then final; KWin would restart itself
+                         LIBGL_ALWAYS_SOFTWARE="1", GDK_BACKEND="x11", NO_AT_BRIDGE="1")
         out = subprocess.Popen(["dbus-daemon", "--session", "--nofork", "--print-address=1"], env=self.env,
                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
         self.procs.append(out)
@@ -34,7 +38,7 @@ class Session:
         subprocess.run([HERE + "/../../desk/service.sh", f"/usr/bin/python3 {HERE}/client.py lmux-scratchpad pad"], env=self.env, check=True)
         self.start([KGA], self.env)
         self.log = self.dir + "/kwin.log"
-        self.start(["kwin_x11"], self.env, stdout=open(self.log, "w"), stderr=subprocess.STDOUT)
+        self.kwin = self.start(["kwin_x11"], self.env, stdout=open(self.log, "w"), stderr=subprocess.STDOUT)
         self.until(lambda: "lmux Tile All" in self.shortcuts(), "tiling script to load", 25)
 
     def start(self, cmd, env, **kw):
@@ -73,7 +77,7 @@ class Session:
             v = f()
             if v: return v
             time.sleep(.1)
-        raise AssertionError("timed out waiting for " + what + "\n" + open(self.log).read()[-1500:])
+        raise AssertionError(f"timed out waiting for {what}\nXvfb: {self.procs[0].poll()} {open(self.dir + '/xvfb.log').read()[-600:]}\n" + open(self.log).read()[-1500:])
 
     def state(self):
         ws = self.js("return workspace.windowList().filter(function(w){return w.normalWindow||w.dialog}).map(function(w){"
@@ -101,12 +105,21 @@ class Session:
         assert abs(sum((a[2]+gap)*(a[3]+gap) for a in r) - (area[2]-gap)*(area[3]-gap)) < 2, r
 
     def stop(self):
+        """End the session. Returns what is wrong with the way KWin ended, or None."""
+        kwin = getattr(self, "kwin", None); early = kwin and kwin.poll()
+        if kwin and early is None:  # on its own first, while its display is still there
+            kwin.terminate()
+            try: kwin.wait(10)
+            except subprocess.TimeoutExpired: pass
         for p in reversed(self.procs):
             if p.poll() is None: p.terminate()
         for p in self.procs:
             try: p.wait(5)
             except subprocess.TimeoutExpired: p.kill()
         shutil.rmtree(self.dir, ignore_errors=True)
+        if early is not None: return f"KWin ended during the test: {early}"
+        if kwin and kwin.returncode not in (0, 15):  # 15: it was asked to stop
+             return f"KWin did not end cleanly: {kwin.returncode}"
 
 def geo(s): return {t: (w["g"], w["d"], w["m"], w["min"]) for t, w in s.state().items()}
 
@@ -208,6 +221,95 @@ def workspace_keys(s):
         assert s.js("return workspace.activeWindow.caption") == "b1"
     s.press("Super_L", "3"); s.press("Super_L", "Shift_L", "4"); assert cur() == 3   # empty workspace: just go there
 
+def dock_space(s):
+    s.open("AppA", "a1"); s.open("AppB", "b1"); before = geo(s); s.key("Tile All"); s.tiled("a1", "b1")
+    bar = s.start(["/usr/bin/python3", HERE + "/client.py", "Bar", "bar", "dock"], s.env); time.sleep(2.5)
+    r = [s.state()[t]["g"] for t in ("a1", "b1")]
+    assert r[0][0] == 108 and r[1][0] + r[1][2] == 1592, r
+    bar.terminate(); time.sleep(2); s.tiled("a1", "b1"); s.key("Tile All"); assert geo(s) == before
+
+def strip(s):
+    """The visible strip's rectangle, or None."""
+    r = s.js("return workspace.windowList().filter(function(w){return !w.managed&&!w.hidden&&(w.frameGeometry.height>500||w.frameGeometry.width>500)})"
+             ".map(function(w){var g=w.frameGeometry;return [g.x,g.y,g.width,g.height,String(w.resourceClass)]})")
+    return r[0] if r else None
+
+def click(s, x, y): subprocess.run(["/usr/bin/python3", HERE + "/press.py", "--click", str(x), str(y)], env=s.env, check=True); time.sleep(.8)
+def shown(s): return sorted(t for t, w in s.state().items() if t and not w["min"])  # the strip has no title
+def active(s): return s.js("return workspace.activeWindow ? workspace.activeWindow.caption : ''")
+
+def stage(s):
+    s.open("AppA", "a1"); s.open("AppA", "a2"); s.open("AppB", "b1", "max"); s.open("AppC", "c1"); s.open("AppC", "c2")
+    s.do("c2", "w.minimized=true"); s.do("a1", "w.frameGeometry={x:20,y:100,width:400,height:300}")
+    before = geo(s); assert strip(s) is None
+    s.focus("a1"); s.press("Super_L", "a"); time.sleep(1.2)
+    assert shown(s) == ["a1", "a2"] and strip(s)[:4] == [0, 0, 72, 1000], (shown(s), strip(s))
+    assert s.state()["a1"]["g"] == [72, 100, 400, 300], s.state()["a1"]     # moved clear of the strip
+    s.focus("b1"); time.sleep(1.5); assert shown(s) == ["b1"], shown(s)       # as Alt+Tab or the panel would
+    assert s.state()["b1"]["g"] == [72, 0, 1528, 1000], s.state()["b1"]
+    click(s, 36, 464); assert shown(s) == ["a1", "a2"], shown(s)              # top card: the last app used
+    s.open("AppD", "d1", "dialog"); time.sleep(.5); assert shown(s) == ["d1", "d1-dialog"], shown(s)
+    s.close("d1"); time.sleep(.6); assert shown(s) == ["a1", "a2"] and active(s) in ("a1", "a2"), (shown(s), active(s))
+    s.focus("c1"); time.sleep(.5); assert shown(s) == ["c1"], shown(s)       # c2 stays as the user left it
+    s.js("workspace.currentDesktop=workspace.desktops[1]"); time.sleep(.5); assert strip(s) is None
+    s.js("workspace.currentDesktop=workspace.desktops[0]"); time.sleep(.5); assert strip(s)
+    s.press("Super_L", "a"); time.sleep(.5); assert strip(s) is None and geo(s) == before, (before, geo(s))
+    # removing the script part-way must not leave windows hidden
+    s.focus("b1"); s.press("Super_L", "a"); time.sleep(1.5); assert shown(s) == ["b1"]
+    s.bus("org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting", "unloadScript", "s", "lmux-stage"); time.sleep(1)
+    # KWin numbers scripts by how many are loaded; fill the gap so the next check does not get a number in use
+    open(s.dir + "/gap.js", "w").close(); s.bus("org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting", "loadScript", "ss", s.dir + "/gap.js", "gap")
+    assert geo(s) == before, (before, geo(s))
+
+def stage_quit(s):
+    """When KWin ends, for a logout or another window manager, no window stays hidden."""
+    s.open("AppA", "a1"); s.open("AppB", "b1"); s.key("Stage Manager"); time.sleep(1); assert shown(s) == ["b1"]
+    seen = lambda: "IsViewable" in subprocess.run(["xwininfo", "-name", "a1"], env=s.env, capture_output=True, text=True).stdout
+    assert not seen(); s.kwin.terminate(); s.kwin.wait(10); assert s.kwin.returncode == 15 and seen(), s.kwin.returncode
+    s.kwin = s.start(["kwin_x11"], s.env, stdout=open(s.log, "a"), stderr=subprocess.STDOUT); time.sleep(4); assert seen()
+
+def stage_tiled(s):
+    for c, t in ("AppA", "a1"), ("AppA", "a2"), ("AppB", "b1"), ("AppC", "c1"): s.open(c, t)
+    s.tiled("a1", "a2", "b1", "c1"); s.focus("a1"); s.key("Stage Manager"); time.sleep(1.5)
+    def right_of_strip(*titles):
+        assert shown(s) == sorted(titles), shown(s); g = [s.state()[t]["g"] for t in titles]
+        assert min(r[0] for r in g) == 80 and max(r[0] + r[2] for r in g) == 1592, g
+    right_of_strip("a1", "a2"); s.focus("b1"); time.sleep(1); right_of_strip("b1")
+    for side, want in ("1", [8, 8, 1512, 984]), ("2", [8, 80, 1584, 912]), ("3", [8, 8, 1584, 912]), ("0", [80, 8, 1512, 984]):
+        stage_put(s, 1.8, side=side); assert s.state()["b1"]["g"] == want, (side, s.state()["b1"], strip(s))
+    s.key("Tile App Alternate"); time.sleep(.5); assert all(w["d"] == 0 for t, w in s.state().items() if t)  # nothing is moved away
+    s.key("Tile All"); s.key("Stage Manager"); time.sleep(1.2); s.tiled("a1", "a2", "b1", "c1")
+
+def stage_put(s, wait=1, **settings):
+    for k, v in settings.items():
+        subprocess.run(["kwriteconfig6", "--file", "kwinrc", "--group", "Script-lmux-stage", "--key", k, v], env=s.env, check=True)
+    s.bus("org.kde.KWin", "/KWin", "org.kde.KWin", "reconfigure"); time.sleep(wait)
+
+def stage_places(s):
+    """The one card is where each alignment says, on every edge."""
+    s.open("AppA", "a1"); s.open("AppB", "b1"); stage_put(s, loginMode="1")
+    for side, align, x, y in (("2", "0", 40, 36), ("2", "1", 800, 36), ("2", "2", 1560, 36), ("3", "0", 40, 964), ("3", "2", 1560, 964),
+                              ("0", "0", 36, 40), ("0", "2", 36, 960), ("1", "0", 1564, 40), ("1", "1", 1564, 500)):
+        stage_put(s, side=side, align=align); now = shown(s); click(s, x, y); assert shown(s) != now, (side, align)
+
+def stage_settings(s):
+    put = lambda k, v: stage_put(s, **{k: v})
+    s.open("AppA", "a1"); s.open("AppB", "b1"); put("loginMode", "1"); assert shown(s) == ["b1"] and strip(s)[2] == 72
+    s.do("b1", "w.frameGeometry={x:20,y:20,width:400,height:300}")
+    at = lambda: s.state()["b1"]["g"]
+    put("showTitles", "true"); time.sleep(1); assert strip(s)[2] == 110 and at() == [110, 20, 400, 300], (strip(s), at())
+    put("side", "2"); time.sleep(1); assert strip(s)[:4] == [0, 0, 1600, 92] and at() == [20, 92, 400, 300], (strip(s), at())
+    put("showTitles", "false"); time.sleep(1); assert strip(s)[3] == 72 and at() == [20, 72, 400, 300], (strip(s), at())
+    # KWin rereading its settings must not cost the strip its clicks
+    put("align", "1"); put("align", "1")
+    for _ in range(2): now = shown(s); click(s, 800, 36); assert shown(s) != now
+    put("side", "3"); put("autoHide", "true"); assert strip(s)[:4] == [0, 996, 1598, 4], strip(s)
+    put("autoHide", "false"); put("align", "1")
+    put("side", "1"); put("stripWidth", "200"); assert strip(s)[:3] == [1400, 0, 200], strip(s)
+    put("autoHide", "true"); assert strip(s)[:3] == [1596, 0, 4], strip(s)
+    subprocess.run(["/usr/bin/python3", HERE + "/press.py", "--move", "1598", "500"], env=s.env); time.sleep(.6); assert strip(s)[2] == 200, strip(s)
+    put("loginMode", "0"); assert shown(s) == ["a1", "b1"] and strip(s) is None
+
 def login_all(s):
     s.open("AppA", "a1"); s.open("AppB", "b1", "max"); s.tiled("a1", "b1", gap=20)
     s.open("Never", "n1"); s.tiled("a1", "b1", gap=20)
@@ -222,19 +324,20 @@ def login_per(s):
 SCENARIOS = {"all_apps": (all_apps, {}), "controls": (controls, {}), "app_leave": (app_leave, {}),
     "app_move": (app_move, {}), "app_move_full": (app_move_full, {"otherApps": 1}),
     "settings_change": (settings_change, {}), "real_keys": (real_keys, {}),
-    "scratchpad": (scratchpad, {"loginMode": 1}), "workspace_keys": (workspace_keys, {}),
+    "dock_space": (dock_space, {}), "stage": (stage, {}), "stage_quit": (stage_quit, {}), "stage_tiled": (stage_tiled, {"loginMode": 1}),
+    "stage_settings": (stage_settings, {}), "stage_places": (stage_places, {}), "scratchpad": (scratchpad, {"loginMode": 1}), "workspace_keys": (workspace_keys, {}),
     "login_all": (login_all, {"loginMode": 1, "gap": 20, "neverTile": "never"}),
     "login_per": (login_per, {"loginMode": 2, "workspaceModes": "off,all,app,off"})}
 
 def run(name):
-    f, config = SCENARIOS[name]; s = None; t = time.time()
+    f, config = SCENARIOS[name]; s = Session.__new__(Session); s.procs = []; t = time.time(); err = None
     try:
-        s = Session(name, config); f(s); return name, None, time.time() - t
+        s.__init__(name, config); f(s)
     except Exception as e:
         import traceback
-        return name, "".join(traceback.format_exception(e)[-3:]), time.time() - t
-    finally:
-        if s: s.stop()
+        err = "".join(traceback.format_exception(e)[-3:])
+    ended = s.stop()
+    return name, "\n".join(x for x in (err, ended) if x) or None, time.time() - t
 
 if __name__ == "__main__":
     names = sys.argv[1:] or list(SCENARIOS)

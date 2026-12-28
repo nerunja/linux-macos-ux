@@ -1,0 +1,216 @@
+#!/usr/bin/python3
+"""Look at a file without opening its app: pictures, text, PDF, video, sound, archives and folders.
+
+  quick-look FILE [FILE ...]
+
+Space or Esc closes it, Enter opens the file, Left and Right go to its neighbours (or through the files given).
+"""
+import os
+import subprocess
+import sys
+import tempfile
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"))
+import lmux  # noqa: E402
+import gi  # noqa: E402
+from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango  # noqa: E402
+
+TEXT_LIMIT, PAGES = 400_000, 10
+TEXTUAL = ("application/json", "application/xml", "application/x-shellscript", "application/javascript", "application/toml",
+           "application/yaml", "application/x-yaml", "application/sql", "application/x-desktop", "application/x-php",
+           "application/x-perl", "application/x-ruby")
+ARCHIVES = ("zip", "x-tar", "compressed-tar", "x-xz-compressed-tar", "x-bzip-compressed-tar", "zstd-compressed-tar", "gzip",
+            "vnd.debian.binary-package", "x-7z-compressed", "java-archive")
+
+
+def size(n):
+    return GLib.format_size(n)
+
+
+class Look(Gtk.Window):
+    def __init__(self, files):
+        super().__init__(title="Quick Look", type_hint=Gdk.WindowTypeHint.DIALOG, skip_taskbar_hint=True)
+        lmux.style(self)
+        self.files, self.at, self.player = files, 0, None
+        if len(files) == 1:
+            folder = os.path.dirname(files[0])
+            try:
+                near = sorted((e.path for e in os.scandir(folder) if not e.name.startswith(".") and not e.is_dir()), key=str.lower)
+            except OSError:
+                near = []
+            if files[0] in near:
+                self.files, self.at = near, near.index(files[0])
+        self.area = self.get_display().get_monitor(0).get_workarea()
+        self.box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        self.add(self.box)
+        self.connect("key-press-event", self.key)
+        self.connect("destroy", lambda _: (self.quiet(), Gtk.main_quit()))
+        self.load()
+
+    def key(self, _, e):
+        if e.keyval in (Gdk.KEY_space, Gdk.KEY_Escape):
+            self.destroy()
+        elif e.keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter):
+            lmux.start("xdg-open", self.files[self.at])
+            self.destroy()
+        elif e.keyval in (Gdk.KEY_Left, Gdk.KEY_Right) and len(self.files) > 1:
+            self.at = (self.at + (1 if e.keyval == Gdk.KEY_Right else -1)) % len(self.files)
+            self.load()
+        else:
+            return False
+        return True
+
+    def quiet(self):
+        if self.player:
+            from gi.repository import Gst
+            self.player.set_state(Gst.State.NULL)
+            self.player = None
+
+    def load(self):
+        self.quiet()
+        for c in self.box.get_children():
+            c.destroy()
+        path = self.files[self.at]
+        try:
+            info = Gio.File.new_for_path(path).query_info("standard::*,time::modified", 0, None)
+        except GLib.Error as e:
+            info, view = None, self.note("dialog-error", os.path.basename(path), e.message)
+        if info:
+            kind = info.get_content_type() or ""
+            try:
+                view = self.view(path, kind, info)
+            except Exception:
+                view = None
+            view = view or self.about(path, kind, info)
+        self.box.pack_start(view, True, True, 0)
+        many = f"{self.at + 1} of {len(self.files)}  ·  Left and Right: next file  ·  " if len(self.files) > 1 else ""
+        foot = Gtk.Label(label=f"{many}Enter: open  ·  Space: close", margin=8)
+        foot.get_style_context().add_class("dim")
+        self.box.pack_end(foot, False, False, 0)
+        self.set_title(os.path.basename(path))
+        self.show_all()
+        w, h = self.want
+        self.resize(w, h)
+        self.move(self.area.x + (self.area.width - w) // 2, self.area.y + max(0, (self.area.height - h) // 2 - 20))
+        if self.player:  # only now: a video without a place in this window would open its own
+            from gi.repository import Gst
+            self.player.set_state(Gst.State.PLAYING)
+
+    def view(self, path, kind, info):
+        big = (int(self.area.width * .55), int(self.area.height * .8))
+        self.want = big
+        if os.path.isdir(path):
+            return self.folder(path)
+        if kind == "application/pdf":
+            return self.pdf(path, big)
+        if kind.startswith("image/"):
+            _, w, h = GdkPixbuf.Pixbuf.get_file_info(path)
+            r = min(1, big[0] / w, big[1] / h) if w > 0 else 1
+            anim = GdkPixbuf.PixbufAnimation.new_from_file(path) if kind == "image/gif" else None
+            if anim and not anim.is_static_image():
+                img = Gtk.Image.new_from_animation(anim)
+            else:
+                pix = GdkPixbuf.Pixbuf.new_from_file_at_size(path, max(1, int(w * r)), max(1, int(h * r))) if w > 0 \
+                    else GdkPixbuf.Pixbuf.new_from_file(path)
+                img = Gtk.Image.new_from_pixbuf(pix.apply_embedded_orientation() or pix)
+            self.want = (max(320, int(w * r)), max(200, int(h * r) + 40))
+            return img
+        if kind.startswith(("video/", "audio/")):
+            return self.media(path, kind, info)
+        if kind.endswith(ARCHIVES):
+            listing = lmux.run("dpkg-deb", "-c", path) if kind.endswith("binary-package") \
+                else lmux.run("unzip", "-Z1", path) if kind.endswith(("zip", "java-archive")) else lmux.run("tar", "-tf", path)
+            return self.text(listing[:TEXT_LIMIT], None) if listing else None
+        if Gio.content_type_is_a(kind, "text/plain") or kind in TEXTUAL:
+            with open(path, "rb") as f:
+                data = f.read(TEXT_LIMIT)
+            more = "\n\n… only the beginning is shown" if info.get_size() > TEXT_LIMIT else ""
+            return self.text(data.decode("utf-8", "replace") + more, path)
+        return None
+
+    def scroll(self, child):
+        s = Gtk.ScrolledWindow()
+        s.add(child)
+        return s
+
+    def text(self, content, path):
+        content = content.replace("\0", "")
+        try:
+            gi.require_version("GtkSource", "4")
+            from gi.repository import GtkSource
+            buf = GtkSource.Buffer()
+            buf.set_language(GtkSource.LanguageManager.get_default().guess_language(path) if path else None)
+            buf.set_style_scheme(GtkSource.StyleSchemeManager.get_default().get_scheme("oblivion"))
+            view = GtkSource.View(buffer=buf, show_line_numbers=bool(path))
+        except (ImportError, ValueError):
+            view = Gtk.TextView()
+            buf = view.get_buffer()
+        buf.set_text(content)
+        view.set_properties(editable=False, cursor_visible=False, monospace=True, wrap_mode=Gtk.WrapMode.WORD_CHAR, left_margin=12,
+                            top_margin=10)
+        return self.scroll(view)
+
+    def pdf(self, path, big):
+        pages = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        with tempfile.TemporaryDirectory() as tmp:
+            subprocess.run(["pdftoppm", "-png", "-l", str(PAGES), "-scale-to-x", str(min(1100, big[0] - 40)), "-scale-to-y", "-1", path,
+                            tmp + "/p"], timeout=20, stderr=subprocess.DEVNULL)
+            for f in sorted(os.listdir(tmp)):
+                pages.add(Gtk.Image.new_from_file(f"{tmp}/{f}"))
+        if not pages.get_children():
+            return None
+        self.want = (min(1100, big[0] - 40) + 40, big[1])
+        return self.scroll(pages)
+
+    def media(self, path, kind, info):
+        gi.require_version("Gst", "1.0")
+        from gi.repository import Gst
+        Gst.init(None)
+        self.player = Gst.ElementFactory.make("playbin", None)
+        if not self.player:
+            return None
+        if kind.startswith("video/"):
+            sink = Gst.ElementFactory.make("gtksink", None)
+            if not sink:
+                self.player = None
+                return None
+            self.player.set_property("video-sink", sink)
+            view = sink.get_property("widget")
+            view.set_size_request(480, 270)
+            self.want = (int(self.area.width * .4), int(self.area.width * .4 * 9 / 16) + 40)
+        else:
+            view = self.about(path, kind, info)
+        self.player.set_property("uri", Gio.File.new_for_path(path).get_uri())
+        return view
+
+    def folder(self, path):
+        with os.scandir(path) as it:
+            found = sorted((not e.is_dir(), e.name.lower(), e.name) for e in it if not e.name.startswith("."))
+        names = "\n".join(n + ("" if f else "/") for f, _, n in found[:2000])
+        self.want = (700, 700)
+        return self.text(f"{len(found)} items\n\n{names}", None)
+
+    def about(self, path, kind, info):
+        when = info.get_modification_date_time()
+        parts = [Gio.content_type_get_description(kind), size(info.get_size()), when.to_local().format("%e %b %Y, %H:%M") if when else ""]
+        return self.note(info.get_icon(), os.path.basename(path), "\n".join(p for p in parts if p))
+
+    def note(self, icon, title, text):
+        self.want = (520, 340)
+        b = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin=30, valign=Gtk.Align.CENTER)
+        i = Gtk.Image.new_from_icon_name(icon, Gtk.IconSize.DIALOG) if isinstance(icon, str) else Gtk.Image.new_from_gicon(icon, Gtk.IconSize.DIALOG)
+        i.set_pixel_size(96)
+        b.add(i)
+        b.add(Gtk.Label(label=title, wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR, justify=Gtk.Justification.CENTER, max_width_chars=48))
+        t = Gtk.Label(label=text, justify=Gtk.Justification.CENTER, wrap=True)
+        t.get_style_context().add_class("dim")
+        b.add(t)
+        return b
+
+
+if __name__ == "__main__":
+    given = [os.path.abspath(Gio.File.new_for_commandline_arg(a).get_path() or a) for a in sys.argv[1:]]
+    if not given:
+        sys.exit(__doc__)
+    w = Look(given)
+    w.present_with_time(lmux.now())
+    Gtk.main()

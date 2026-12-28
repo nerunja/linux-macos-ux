@@ -1,0 +1,13 @@
+{
+  "KPackageStructure": "KWin/Script",
+  "KPlugin": {
+    "Id": "lmux-stage",
+    "Name": "Stage Manager",
+    "Description": "One app in the centre, the others in a strip at the side",
+    "Icon": "preferences-system-windows-script-test",
+    "License": "MIT",
+    "Version": "0.1"
+  },
+  "X-KDE-ConfigModule": "kwin/effects/configs/kcm_kwin4_genericscripted",
+  "X-Plasma-API": "declarativescript"
+}

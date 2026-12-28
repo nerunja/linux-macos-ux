@@ -1,6 +1,26 @@
 # linux-macos-ux
 
 macOS-style window features on Xubuntu: Xfce for the panels and menu, KWin (X11) as the window manager.
+Built and used on Ubuntu 26.04 with Xfce 4.20 and KWin 6.6, on one screen.
+
+| Feature | How to use it |
+|---|---|
+| [Hot corners](#hot-corners) | Push the pointer into a corner of the screen |
+| [Tiling](#tiling), all apps or only the current one | Super+Alt+T, Super+Alt+C |
+| [Stage Manager](#stage-manager) | Super+A |
+| [Scratchpad and workspace keys](#scratchpad-workspace-keys-and-shortcut-list) | Super+S, Super+1 to 4 |
+| [Search](#search) for apps, or for files | Super+Space, Super+Shift+Space |
+| [Clipboard history](#clipboard-history) | Super+V |
+| [Snap layouts](#snap-layouts) | Super+Z, or drag a window with Shift held |
+| [Saved workspaces](#saved-workspaces) | Super+O |
+| [Go to an app](#go-to-an-app) | Super+Alt+1 to 9 |
+| [Quick settings and power](#quick-settings-and-focus-mode) | Super+Esc |
+| [Focus mode](#quick-settings-and-focus-mode) | Super+Shift+F |
+| [Screenshots, text and recording](#screenshots-text-and-recording) | Super+Print |
+| [Quick Look](#quick-look) | Space in the file manager |
+| [Dock and Mac look](#dock-and-mac-look) | Super+Space, then the gear or Alt+S |
+| [Settings](#settings) | Super+Space, then the gear or Alt+S |
+| List of all shortcuts | Super+K |
 
 ## Setup
 
@@ -9,16 +29,23 @@ sudo apt install --no-install-recommends kwin-x11 kwin-style-aurorae kwin-style-
   libkf6config-bin milou qml6-module-org-kde-kcmutils qml6-module-org-kde-kitemmodels \
   qml6-module-org-kde-newstuff qml6-module-qtquick-dialogs rofi
 scripts/backup.sh              # save current settings outside the repo
-scripts/trial-kwin.sh          # try KWin; returns to xfwm4 unless confirmed
+scripts/trial-kwin.sh          # set corners and workspaces, then try KWin; press Enter to keep it
 scripts/configure-shortcuts.sh # needs KWin running
 scripts/setup-search.sh        # Super+Space and Super+K
 tiling/install.sh
 desk/install.sh
-bin/wm-switch kwin             # now and at login
+stage/install.sh
+scripts/setup-extras.sh        # the other keys, clipboard history, Quick Look, and entries in the app search
+bin/wm-switch kwin             # use KWin now and remember the choice
+xfconf-query -c xfce4-session -p /sessions/Failsafe/Client0_Command -n -a -t string -s "$PWD/bin/start-wm"
 ```
 
-Login uses `bin/start-wm`, set as the first client of the Xfce failsafe session. It falls back to xfwm4 if KWin
-is missing or crashes. `bin/wm-switch xfwm4` goes back.
+The last command makes Xfce start `bin/start-wm` at login; run it from the repo folder, and again if the repo moves.
+`start-wm` uses the window manager chosen with `wm-switch`, and falls back to xfwm4 if KWin is missing or crashes.
+The trial goes back to xfwm4 by itself if you do not press Enter within 60 seconds.
+
+The dock and Mac look are optional and have [their own setup](#dock-and-mac-look). After changing the code, run the
+matching `install.sh` again to load it. To remove everything, see [Undo](#undo).
 
 A tap on Super still opens the Whisker menu, but KDE's shortcut service handles it (`scripts/super-menu.sh`).
 Xfce's own binding for Super swallows KWin's Super shortcuts. Switching to xfwm4 restores it.
@@ -26,7 +53,18 @@ Xfce's own binding for Super swallows KWin's Super shortcuts. Switching to xfwm4
 ## Hot corners
 
 Top-left: all windows. Top-right: current app's windows. Bottom-left: show desktop. Bottom-right: workspaces.
-Change them in `systemsettings` under Screen Edges, or in `scripts/configure-kwin.sh`.
+Change them in [Settings](#settings) > Hot corners. Running `scripts/configure-kwin.sh` or the trial again puts these
+defaults back.
+
+The same views have keys: Ctrl+F9 for this workspace's windows, Ctrl+F7 for the current app's, Super+D for the desktop
+and Super+G for the workspaces.
+
+## Settings
+
+Press Super+Space and click the gear, or press Alt+S. The dock comes first: on or off, position, when it hides, and its
+own options. Then come the Mac look, quick settings, Tiling and Stage Manager, Hot corners, Workspaces, Window effects,
+Window rules, drag zones, folders left out of file search, and the shortcut list. On the Tiling and Stage Manager page, use the settings button
+next to Dwindle Tiling or Stage Manager. Changes apply as soon as you press Apply.
 
 ## Tiling
 
@@ -41,12 +79,30 @@ Change them in `systemsettings` under Screen Edges, or in `scripts/configure-kwi
 | Super+Alt+Shift+arrows | Swap windows |
 | Super+Alt+= / - | Change the first window's share |
 
-Settings: `systemsettings` > KWin Scripts > Dwindle Tiling. They cover the mode at login (off, all apps, or per
-workspace), what happens to other apps, gap, split and apps never to tile. Changes apply
-as soon as you press Apply.
+[Settings](#settings) cover the mode at login (off, all apps, or per workspace), what happens to the other apps when
+only one is tiled (leave them, or move them to an unused workspace), gap, split and apps never to tile.
 
 Limits: original window positions are kept in memory, so they are lost if KWin restarts while tiling is on. Apps
 with a large minimum size can overlap their neighbours.
+
+## Stage Manager
+
+Super+A turns it on or off for the current workspace. One app's windows stay in the centre and the other apps wait in
+a strip at an edge of the screen; click one to bring it in. Switching by Alt+Tab, the dock or the panel works too.
+
+[Settings](#settings) cover the mode at login, the edge (left, right, top or bottom), where the icons sit along it
+(start, centre or end), window titles, icon size, strip size, auto-hide and apps to leave alone.
+
+- The strip shows each app's icon and number of windows, not a live preview. It is as wide as the icons need: 72 pixels
+  at first, or 110 with titles on. Auto-hide leaves the whole screen to your windows.
+- A panel or dock that keeps space for itself is left clear. A dock set to hide does not keep any, so put the strip on
+  another edge.
+- When the centred app's last window closes, the app used before it comes in.
+- All-windows views, such as the top-left corner, still show the waiting apps.
+- Waiting apps are minimised, so they stay in the panel's window list. Turning it off brings them back and returns
+  windows it moved to their old place.
+- With tiling on, the centred app's windows are tiled beside the strip.
+- It works on one screen. If KWin crashes while it is on, waiting windows stay minimised; open them from the panel.
 
 ## Scratchpad, workspace keys and shortcut list
 
@@ -64,19 +120,162 @@ terminal is picked up again; any other window stays on all workspaces and above 
 
 ## Search
 
-Super+Space (`bin/spotlight`) searches apps and open windows. The last 25 apps opened from it are listed first,
-most recent at the top. To forget them, delete `~/.cache/rofi3.druncache`.
+| Keys | Action |
+|---|---|
+| Super+Space | Search apps and open windows; recently opened apps come first |
+| Super+Shift+Space | Search files; recently opened files come first |
+| Tab | Switch between the two |
+| Alt+S, or the gear | [Settings](#settings), with the dock first |
+| Alt+Enter | In files: show the file in its folder |
+| Ctrl+Space | In files: Quick Look |
+
+Files never appear among the apps. File search reads your home folder each time, so new files show at once. It skips
+hidden files and whatever is listed in `~/.config/linux-macos-ux/search-exclude`. To forget recent items, delete
+`~/.cache/rofi3.druncache` (apps) or `~/.cache/linux-macos-ux/recent-files`.
+
+## Clipboard history
+
+Super+V lists the last 100 texts and 15 pictures you copied. Enter pastes, Alt+Enter only copies, Alt+Delete removes
+one. The last rows pause recording and clear the list.
+
+The history is kept in memory and is gone after you log out. Copies that a password manager marks as secret are left
+out; KeePassXC marks them, but browser extensions usually cannot, so pause recording or remove those yourself.
+
+## Snap layouts
+
+Super+Z shows eight layouts: halves, thirds, quarters and mixes of them. Click a place for the current window, or press
+the layout's number and then the place's. Each place left over then offers your other windows; Enter or a click picks one,
+Esc leaves the rest empty. Dragging the edge between snapped windows resizes the ones on both sides when you let go.
+
+Add your own layouts in `~/.config/linux-macos-ux/snap-layouts`, one per line. Each place is x, y, width and height in
+percent of the screen:
+
+```
+Reading: 0 0 70 100, 70 0 30 100
+```
+
+You can also drag a window with Shift held and drop it on a side of the screen. Near the top corner it takes the top
+quarter, near the bottom corner the bottom quarter, and in between the whole side; the place lights up before you let go.
+Dragging a snapped window away gives it back its old size.
+
+Super+Shift+Z edits those zones. Zones that do not overlap also appear in Super+Z as "Your zones". To go back to halves
+and quarters, press Super+Space and choose "Zones: halves and quarters". Do that too after connecting another screen.
+
+With tiling on, a snapped window leaves the tiling; Super+Alt+F puts it back. The gap is the one set for tiling. While
+Stage Manager is on, minimized windows are not offered. Super+Z needs the tiling script installed, but tiling can be off.
+
+## Saved workspaces
+
+Super+O saves the apps on this workspace with their places, and opens them again later: here if this workspace is empty,
+otherwise on the first empty one. From a terminal: `bin/workspace save|open|edit|delete NAME`.
+
+Terminals reopen in their folder and VS Code reopens its folder. Other apps open without their documents or tabs unless
+you add a command: Alt+Enter in the list opens the file, where `"command": ["google-chrome", "--new-window",
+"https://…"]` replaces `null`.
+
+## Go to an app
+
+Super+Alt+1 to 9 are the dock's apps in order. The key starts the app, brings it forward, or goes round its windows. To
+choose the apps yourself, list their names, one per line, in `~/.config/linux-macos-ux/jump-apps`; `bin/jump --list`
+shows the result.
+
+## Quick settings and focus mode
+
+Super+Esc opens volume, sound output, brightness of the laptop's own screen, Wi-Fi, Bluetooth, do not disturb, night
+light and its warmth, the switches for this project's features, and lock, sleep, log out, restart and shut down. The
+last three ask for a second click.
+
+Super+Shift+F turns focus mode on or off: it dims every window but the current one and holds back notifications. Change
+how dark under [Settings](#settings) > Window effects > Dim Inactive.
+
+## Screenshots, text and recording
+
+Super+Print offers:
+
+- an area or the whole screen, to draw on (arrow, box, pen, text, blur), copy or save
+- the text in an area, copied to the clipboard; it reads English
+- a recording of an area or the screen, without sound; Super+Print again stops it
+- an area or the whole screen after a delay, so you can first open a menu that should be in the picture
+
+"Change the delay" sets the seconds, 1 to 600; it starts at 5 and is remembered. Alt+D starts any other row with that delay.
+A number counts down in the corner and is not in the picture. Super+Print cancels it, unless a menu is open. After a delay,
+open menus are closed once the picture is taken. For a recording you choose the area first. From a terminal or a key of your
+own, use for example `bin/capture area --delay 10`.
+
+Pictures go to the Pictures folder and recordings to Videos. Print, Alt+Print and Shift+Print still open Xfce's own
+tool.
+
+## Quick Look
+
+Space in Thunar shows the selected file: pictures, text, code, PDF (the first 10 pages), video, sound, the contents of
+archives and folders. Left and Right go to the next file, Enter opens it, Space or Esc closes it.
+
+## Dock and Mac look
+
+```bash
+sudo apt install --no-install-recommends plank
+scripts/install-mac-theme.sh     # WhiteSur, fixed versions, into your home folder
+bin/dock on                      # or off, toggle, status
+bin/dock autohide smart          # hide when any window needs the space; or app (only the current app), on (always), off (never)
+bin/dock place left center       # bottom|top with left|center|right, left|right with top|center|bottom
+bin/mac-look on                  # or on dark, off, toggle, status
+```
+
+The gear in the search window has all of this too, except `on dark`.
+
+The dock replaces the bottom Xfce panel; `off` brings the panel back. `mac-look on` records the current theme, icons
+and window buttons, and `off` restores them. Snap apps and apps that draw their own style may not follow the theme.
+
+## Undo
+
+To go back for now, run `bin/wm-switch xfwm4`; `bin/wm-switch kwin` returns. To remove everything, turn Stage Manager
+and tiling off so windows return to their places, then run this from the repo folder:
+
+```bash
+bin/focus-mode off
+bin/mac-look off
+bin/dock off
+bin/wm-switch xfwm4
+xfconf-query -c xfce4-session -p /sessions/Failsafe/Client0_Command -n -a -t string -s xfwm4 -t string -s --replace
+for k in '<Super>space' '<Shift><Super>space' '<Super>k' '<Super>z' '<Super>v' '<Super>o' '<Super>Escape' '<Super>Print' \
+         '<Shift><Super>f' '<Alt><Super>'{1..9}; do
+  xfconf-query -c xfce4-keyboard-shortcuts -p "/commands/custom/$k" -r
+done
+rm -r ~/.local/share/kwin/scripts/lmux-{tiling,desk,stage}
+rm ~/.local/share/applications/lmux-*.desktop ~/.local/share/kglobalaccel/lmux-*.desktop
+rm ~/.config/autostart/lmux-clipboard.desktop
+```
+
+Remove Quick Look in Thunar under Edit > Configure custom actions. The clipboard recorder stops when you log out.
+
+These steps have not been run together from start to finish. They leave the packages, the WhiteSur files, KWin's own
+settings and `~/.config/linux-macos-ux` in place; xfwm4 uses none of them. The settings saved by `scripts/backup.sh` are
+in `~/.local/share/linux-macos-ux/backups/`.
+
+## Layout
+
+| Path | Contents |
+|---|---|
+| `bin/` | The commands, one per feature; each file starts with how to use it |
+| `lib/` | Code shared by the Python commands |
+| `scripts/` | Setup, run once or after a change |
+| `config/` | Search window styles and the default list of folders to skip |
+| `tiling/`, `desk/`, `stage/` | KWin scripts: tiling; scratchpad and workspace keys; Stage Manager |
 
 ## Tests
 
 ```bash
-node --test tiling/tests/logic.test.js
-python3 tiling/tests/live.py   # real KWin on a private virtual display; needs Xvfb and GTK 3
+node --test tiling/tests/logic.test.js stage/tests/logic.test.js
+python3 tiling/tests/live.py         # everything, in real KWin on private virtual displays; needs Xvfb and GTK 3
+python3 tiling/tests/live.py stage   # only the named scenarios
+python3 tiling/tests/extras.py       # clipboard, snap layouts, saved workspaces, app keys, panels, capture and Quick Look
 ```
 
-`live.py` uses the system Python because the GTK bindings come from Ubuntu. It has no other dependencies.
+`live.py` covers tiling, Stage Manager, the scratchpad and the workspace keys. In `extras.py`, stand-ins replace the
+commands for sound, network and power, so it does not change yours. Both use the system Python because the GTK
+bindings come from Ubuntu, and need nothing else.
 
 ## Wayland
 
-Not tested. The tiling script uses only KWin's scripting API, so it is meant to carry over to a Plasma Wayland
-session. `bin/` is X11-only.
+Not tested. The tiling and Stage Manager scripts use only KWin's scripting API, so they are meant to carry over to a
+Plasma Wayland session; the strip's window may need changes there. `bin/` is X11-only.

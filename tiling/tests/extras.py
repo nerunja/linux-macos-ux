@@ -1,0 +1,286 @@
+#!/usr/bin/env python3
+"""Drive the commands in bin/ in a real KWin on a private X display. Usage: extras.py [scenario ...]
+LMUX_SHOTS=folder keeps screenshots. Sound, network and power commands are replaced by stand-ins."""
+import json, os, subprocess, sys, time
+import live
+HERE, ROOT = live.HERE, os.path.abspath(live.HERE + "/../..")
+BIN = ROOT + "/bin/"
+STANDINS = {"wpctl": 'case "$1" in get-volume) echo "Volume: 0.40";; status) printf " ├─ Sinks:\\n │  *   72. Card HDMI [vol: 0.4]\\n │      34. Card Headphones [vol: 0.4]\\n │  \\n";; esac',
+    "nmcli": '[ "$#" = 2 ] && echo enabled', "bluetoothctl": '[ "$1" = show ] && echo "Powered: no"',
+    "xfce4-session-logout": "", "xflock4": "", "notify-send": "", "pavucontrol": ""}
+
+def prepare(s):
+    """Stand-ins, small apps with desktop entries, and the menu theme."""
+    d = s.dir + "/standins"; os.mkdir(d); s.calls = s.dir + "/calls"; open(s.calls, "w").close()
+    for name, does in STANDINS.items():
+        open(f"{d}/{name}", "w").write(f'#!/bin/sh\necho "{name} $*" >> {s.calls}\n{does}\ntrue\n'); os.chmod(f"{d}/{name}", 0o755)
+    s.env["PATH"] = d + ":" + s.env["PATH"]
+    apps = s.dir + "/data/applications"; os.makedirs(apps)
+    for a in "AppA", "AppB", "AppC":
+        run = f"{s.dir}/{a}.sh"
+        open(run, "w").write(f'#!/bin/sh\nexec /usr/bin/python3 {HERE}/client.py {a} {a}-$$\n'); os.chmod(run, 0o755)
+        open(f"{apps}/{a.lower()}.desktop", "w").write(f"[Desktop Entry]\nType=Application\nName={a}\nExec={run}\n")
+    for f in "spotlight", "files", "shortcuts":
+        os.makedirs(s.dir + "/config/linux-macos-ux", exist_ok=True)
+        open(f"{s.dir}/config/linux-macos-ux/{f}.rasi", "w").write(open(f"{ROOT}/config/rofi/{f}.rasi").read())
+    # what KWin's session bus needs to know to be reached by busctl --user
+    s.env["XDG_CURRENT_DESKTOP"] = "XFCE"
+
+def cmd(s, *a, check=True):
+    out = s.dir + "/out"  # a file: started apps would keep a pipe open
+    p = subprocess.run([BIN + a[0], *a[1:]], env=s.env, stdout=open(out, "w"), stderr=subprocess.STDOUT, timeout=60)
+    said = "\n".join(l for l in open(out).read().strip().split("\n") if "Glycin" not in l)
+    assert not check or p.returncode == 0, said
+    return said
+
+def begin(s, *a, wait=1.5): p = s.start([BIN + a[0], *a[1:]], s.env, stderr=open(s.dir + "/err", "a")); time.sleep(wait); return p
+def errors(s): return "".join(l for l in open(s.dir + "/err") if l.strip() and "Glycin" not in l and "Storing screenshot" not in l) if os.path.exists(s.dir + "/err") else ""
+def calls(s): return open(s.calls).read()
+def titles(s, start=""): return sorted(t for t in s.state() if t.startswith(start) and t)
+def active(s): return s.js("return workspace.activeWindow ? workspace.activeWindow.caption : ''")
+def mouse(s, *a): subprocess.run(["/usr/bin/python3", HERE + "/press.py", *map(str, a)], env=s.env, check=True); time.sleep(.6)
+def board(s, *a): return subprocess.run(["xclip", "-selection", "clipboard", "-o", *a], env=s.env, capture_output=True, timeout=5).stdout
+def shot(s, name):
+    if os.environ.get("LMUX_SHOTS"):
+        subprocess.run(["/usr/bin/python3", "-c", "import sys,gi;gi.require_version('Gdk','3.0');from gi.repository import Gdk;w=Gdk.get_default_root_window();"
+            "Gdk.pixbuf_get_from_window(w,0,0,w.get_width(),w.get_height()).savev(sys.argv[1],'png',[],[])", f"{os.environ['LMUX_SHOTS']}/{name}.png"], env=s.env, stderr=subprocess.DEVNULL)
+
+def clipboard(s):
+    begin(s, "clipboard", "--watch"); d = s.dir + "/run/linux-macos-ux/clipboard"
+    def copy(data, *a): subprocess.run(["xclip", "-selection", "clipboard", *a], input=data, env=s.env); time.sleep(.5)
+    history = lambda: [open(e.path, "rb").read() for e in sorted(os.scandir(d), key=lambda e: -e.stat().st_mtime_ns)]
+    copy(b"first copy"); copy(b"second copy"); copy(b"first copy"); assert history() == [b"first copy", b"second copy"], history()
+    subprocess.run(["/usr/bin/python3", HERE + "/entry.py", "--secret"], env=s.env); time.sleep(.5); assert len(history()) == 2
+    assert os.stat(d).st_mode & 0o77 == 0
+    png = s.dir + "/p.png"; subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "color=red:s=80x60", "-frames:v", "1", png], check=True)
+    copy(open(png, "rb").read(), "-t", "image/png"); assert len(history()) == 3 and history()[0][:4] == b"\x89PNG"
+    out = s.dir + "/typed"
+    s.start(["/usr/bin/python3", HERE + "/entry.py", "Field", "field", out], s.env); s.until(lambda: "field" in s.state(), "field"); time.sleep(.5)
+    begin(s, "clipboard"); shot(s, "clipboard"); s.press("Down"); s.press("Down"); s.press("Return")
+    assert open(out).read() == "second copy", open(out).read()
+    begin(s, "clipboard"); s.press("Alt_L", "Delete"); time.sleep(.5); s.press("Escape"); assert b"second copy" not in history() and len(history()) == 2, history()
+    begin(s, "clipboard"); s.press("Up"); s.press("Return"); time.sleep(.5); assert history() == []     # last row: clear
+    begin(s, "clipboard"); s.press("Return"); time.sleep(.5); copy(b"not kept"); assert history() == []  # only row: pause
+    begin(s, "clipboard"); s.press("Return"); time.sleep(.5); copy(b"kept"); assert history() == [b"kept"]
+    second = subprocess.run([BIN + "clipboard", "--watch"], env=s.env, timeout=5); assert second.returncode == 0   # only one runs
+
+def jump(s):
+    open(s.dir + "/config/linux-macos-ux/jump-apps", "w").write("# mine\nappa\nappb\n")
+    assert cmd(s, "jump", "--list") == "1 appa\n2 appb"
+    cmd(s, "jump", "1"); s.until(lambda: titles(s, "AppA"), "AppA to start"); time.sleep(.5)
+    s.open("AppA", "a2"); s.open("AppA", "a3"); s.open("AppB", "b1"); one = titles(s, "AppA")[0]
+    cmd(s, "jump", "1"); time.sleep(.5); assert active(s) == "a3"
+    seen = []
+    for _ in range(4): cmd(s, "jump", "1"); time.sleep(.4); seen.append(active(s))
+    assert seen[:3] == [one, "a2", "a3"] and seen[3] == one, seen
+    s.do("b1", "w.desktops=[workspace.desktops[2]];w.minimized=true"); cmd(s, "jump", "2"); time.sleep(.6)
+    assert active(s) == "b1" and s.js("return workspace.desktops.indexOf(workspace.currentDesktop)") == 2 and not s.state()["b1"]["min"]
+    assert "No such app" in cmd(s, "jump", "nothing", check=False)
+
+def workspaces(s):
+    def kinds(d): return sorted((t[:4], w["g"], w["m"]) for t, w in s.state().items() if t.startswith("App") and w["d"] == d)
+    for a in "AppA", "AppB", "AppC": cmd(s, "jump", a.lower()); s.until(lambda: titles(s, a), a)
+    time.sleep(.5); a, b, c = titles(s, "App")
+    s.do(a, "w.frameGeometry={x:900,y:100,width:500,height:400}"); s.do(b, "w.frameGeometry={x:40,y:60,width:600,height:700}"); s.do(c, "w.setMaximize(true,true)")
+    before = kinds(0); assert "3 windows" in cmd(s, "workspace", "save", "my work"); assert cmd(s, "workspace", "list") == "my work"
+    assert "Opened" in cmd(s, "workspace", "open", "my work"); time.sleep(.5)   # this one is in use, so it goes to the next
+    assert kinds(1) == before and kinds(0) == before, (before, kinds(1))
+    assert "in use" not in cmd(s, "workspace", "open", "my work")
+    s.js("workspace.currentDesktop=workspace.desktops[3]"); s.key("Tile All"); cmd(s, "workspace", "open", "my work"); time.sleep(.8)
+    new = [t for t, w in s.state().items() if w["d"] == 3 and t]; assert len(new) == 3; s.tiled(*new)
+    assert "Every workspace" in cmd(s, "workspace", "open", "my work"); assert "no saved" in cmd(s, "workspace", "open", "other")
+    assert cmd(s, "workspace", "save", "../x", check=False).startswith("Choose a name")
+    begin(s, "workspace"); shot(s, "workspaces"); s.press("Alt_L", "Delete"); s.press("Down"); s.press("Return"); assert cmd(s, "workspace", "list") == ""
+    assert not errors(s), errors(s)
+
+def quick_settings(s):
+    s.open("AppA", "a1"); p = begin(s, "quick-settings", wait=2.5); shot(s, "quick-settings")
+    g = s.state()["Quick settings"]["g"]; assert g[0] + g[2] <= 1600 and g[1] < 40, g
+    s.press("Right"); assert "wpctl set-volume" in calls(s), calls(s)
+    for want, x in ("nmcli radio wifi off", .13), ("bluetoothctl power on", .37):
+        y = g[1] + g[3] * .33
+        mouse(s, "--click", int(g[0] + g[2] * x), int(y)); assert want in calls(s), (want, calls(s), g)
+    # power asks first
+    y = int(g[1] + g[3] - 50); x = int(g[0] + g[2] * .9)
+    mouse(s, "--click", x, y); assert "session-logout" not in calls(s); shot(s, "quick-settings-sure")
+    mouse(s, "--click", x, y); time.sleep(.5); assert "xfce4-session-logout --halt" in calls(s), calls(s)
+    s.until(lambda: p.poll() is not None, "panel to close")
+    p = begin(s, "quick-settings", wait=2); begin(s, "quick-settings"); assert p.poll() is not None    # the key closes it
+    p = begin(s, "quick-settings", wait=2); s.focus("a1"); time.sleep(.6); assert p.poll() is not None  # so does leaving it
+    assert not errors(s), errors(s)
+
+def focus(s):
+    loaded = lambda: "true" in s.bus("org.kde.KWin", "/Effects", "org.kde.kwin.Effects", "isEffectLoaded", "s", "diminactive")
+    dnd = lambda: subprocess.run(["xfconf-query", "-c", "xfce4-notifyd", "-p", "/do-not-disturb"], env=s.env, capture_output=True, text=True).stdout.strip()
+    s.open("AppA", "a1"); s.open("AppB", "b1")
+    cmd(s, "focus-mode", "on"); cmd(s, "focus-mode", "on"); time.sleep(1); shot(s, "focus"); assert loaded() and dnd() == "true" and cmd(s, "focus-mode", "status") == "on"
+    s.bus("org.kde.KWin", "/KWin", "org.kde.KWin", "reconfigure"); time.sleep(.5); assert loaded()
+    cmd(s, "focus-mode", "toggle"); assert not loaded() and dnd() == "false" and cmd(s, "focus-mode", "status") == "off"
+    subprocess.run(["xfconf-query", "-c", "xfce4-notifyd", "-p", "/do-not-disturb", "-s", "true"], env=s.env)
+    cmd(s, "focus-mode", "on"); cmd(s, "focus-mode", "off"); assert dnd() == "true"   # it was on before, so it stays on
+
+def zones(s):
+    s.open("AppA", "a1"); s.do("a1", "w.frameGeometry={x:600,y:400,width:400,height:300}")
+    mouse(s, "--drag", 800, 415, 200, 500, "Shift_L"); shot(s, "zone"); g = s.state()["a1"]["g"]
+    assert g[0] < 10 and abs(g[2] - 400) < 12 and g[3] > 980, g                      # KWin's left quarter
+    s.open("AppB", "b1"); s.open("AppC", "c1"); s.key("Tile All"); s.tiled("a1", "b1", "c1"); r = s.state()["c1"]["g"]
+    mouse(s, "--drag", r[0] + r[2] // 2, r[1] + 12, 800, 500, "Shift_L"); g = s.state()["c1"]["g"]
+    assert abs(g[0] - 400) < 12 and abs(g[2] - 800) < 16, g; s.tiled("a1", "b1")     # a dropped window leaves the tiling
+
+def side_zones(s):
+    """Shift-drag: halves and quarters on both sides, by where the pointer is."""
+    s.key("Side Zones"); s.open("AppA", "a1"); start = s.state()["a1"]["g"]; at = lambda: s.state()["a1"]["g"]
+    def drag(x, y): g = at(); mouse(s, "--drag", g[0] + g[2] // 2, g[1] + 12, x, y, "Shift_L")
+    L, R, T, B = (8, 788), (804, 788), (8, 488), (504, 488); whole = (8, 984)
+    for x, y, h, v in [(1500, 500, R, whole), (1500, 100, R, T), (1500, 900, R, B), (100, 500, L, whole), (100, 100, L, T), (100, 900, L, B)]:
+        drag(x, y); assert at() == [h[0], v[0], h[1], v[1]], (x, y, at())
+    g = at(); mouse(s, "--drag", g[0] + 394, g[1] + 12, 800, 300); assert at()[2:] == start[2:], (at(), start)    # without Shift: old size
+    s.open("AppB", "b1"); s.open("AppC", "c1"); s.focus("a1"); drag(100, 500)
+    for w, y in ("b1", 100), ("c1", 900): s.focus(w); g = s.state()[w]["g"]; mouse(s, "--drag", g[0] + 100, g[1] + 12, 1500, y, "Shift_L")
+    s.tiled("a1", "b1", "c1"); mouse(s, "--drag", 797, 300, 997, 300); g = at(); assert g[2] > 900, g; s.tiled("a1", "b1", "c1")
+    drag(1500, 500); assert at() == [804, 8, 788, 984], at()                                # resizing did not change the zones
+    assert open(s.dir + "/config/kwinrc").read().count('"width":0.5') == 6                   # kept for the next login
+    p = begin(s, "snap"); shot(s, "snap-side"); assert s.state()["Snap layouts"]["g"][3] < 400; s.press("Escape")   # not offered as a layout
+    s.key("Side Zones"); assert s.js("return workspace.tilingForScreen(workspace.activeScreen.name).rootTile.tiles.length") == 6
+    mouse(s, "--move", 20, 20); assert not errors(s), errors(s)
+
+def snap(s):
+    """Super+Z: a place for this window, then windows for the rest; shared edges stay together."""
+    for a, t in ("AppA", "a1"), ("AppB", "b1"), ("AppC", "c1"): s.open(a, t)
+    p = begin(s, "snap"); assert "Snap layouts" in s.state(), errors(s); shot(s, "snap-picker")
+    s.press("6"); shot(s, "snap-numbers"); s.press("Escape"); s.press("6"); s.press("1")      # half and two
+    s.until(lambda: "Choose a window" in s.state(), "the first choice"); time.sleep(.5); shot(s, "snap-fill"); s.press("Return")
+    s.until(lambda: s.state()["b1"]["g"][0] > 700, "b1 to be placed"); time.sleep(1); assert "Choose a window" in s.state(), errors(s)
+    s.press("Return"); s.until(lambda: p.poll() is not None, "the end"); s.tiled("a1", "b1", "c1"); g = s.state(); shot(s, "snap-done")
+    assert g["c1"]["g"][0] == 8 and g["b1"]["g"][1] == 8 and g["a1"]["g"][1] > 400, g
+    s.do("a1", "workspace.activeWindow=w")
+    x, y, w, h = g["c1"]["g"]; mouse(s, "--drag", x + w + 1, 500, x + w + 201, 500); g = s.state(); shot(s, "snap-resize")
+    assert g["c1"]["g"][2] > w + 100, g; s.tiled("a1", "b1", "c1")                            # both neighbours followed
+    # with tiling on, a snapped window leaves it; closing half way keeps what is done
+    s.key("Tile All"); s.tiled("a1", "b1", "c1"); s.focus("a1")
+    p = begin(s, "snap"); s.press("2"); s.press("2"); s.until(lambda: "Choose a window" in s.state(), "choice"); time.sleep(.5); s.press("Escape")
+    s.until(lambda: p.poll() is not None, "Esc to end it"); g = s.state()["a1"]["g"]; assert g[0] > 1000 and g[2] < 540, g; s.tiled("b1", "c1")
+    s.key("Tile Off")
+    # own layouts, KWin's zones, a click, and a minimized window for the empty place
+    open(s.dir + "/config/linux-macos-ux/snap-layouts", "w").write("# mine\nReading: 0 0 70 100, 70 0 30 100\nbroken: 1 2\n")
+    s.js("var t=workspace.tilingForScreen(workspace.activeScreen.name).rootTile.tiles[1]; t.split(2)")
+    s.do("c1", "w.minimized=true"); s.focus("b1"); p = begin(s, "snap"); shot(s, "snap-own"); assert "snap-layouts" in calls(s)
+    s.press("9"); s.press("1"); s.until(lambda: "Choose a window" in s.state(), "choice"); time.sleep(.5)
+    s.press("Down"); s.press("Return"); s.until(lambda: p.poll() is not None, "the end"); g = s.state()
+    assert abs(g["b1"]["g"][2] - 1106) < 3 and not g["c1"]["min"] and g["c1"]["g"][0] > 1100, g
+    assert "no zones" not in open(s.log).read(); s.focus("c1")
+    p = begin(s, "snap"); g = s.state()["Snap layouts"]["g"]; mouse(s, "--click", g[0] + 40, g[1] + 60)
+    s.until(lambda: "Choose a window" in s.state(), "choice after a click"); mouse(s, "--click", 300, 500)
+    s.until(lambda: p.poll() is not None, "a click elsewhere to end it"); assert s.state()["c1"]["g"][0] == 8
+    p = begin(s, "snap"); subprocess.run([BIN + "snap"], env=s.env, timeout=5); s.until(lambda: p.poll() is not None, "the key to close it")
+    assert not errors(s), errors(s)
+
+def capture(s):
+    s.start(["/usr/bin/python3", HERE + "/entry.py", "--show", "Hello capture 42"], s.env); s.until(lambda: "show" in s.state(), "text"); time.sleep(.8)
+    x, y, w, h = s.state()["show"]["g"]; box = (x + 10, y + 60, x + w - 10, y + h - 20)
+    begin(s, "capture", "text", wait=2); shot(s, "select"); mouse(s, "--drag", *box); time.sleep(4)
+    assert board(s).decode().strip() == "Hello capture 42", (board(s), errors(s))
+    p = begin(s, "capture", "area", wait=2); mouse(s, "--drag", *box); s.until(lambda: "Screenshot" in s.state(), "editor"); time.sleep(.5)
+    g = s.state()["Screenshot"]["g"]; mid = (g[0] + g[2] // 2, g[1] + g[3] // 2)
+    mouse(s, "--drag", mid[0] - 200, mid[1] + 60, mid[0], mid[1] + 10); shot(s, "editor"); s.press("Return"); s.until(lambda: p.poll() is not None, "editor to close")
+    data = board(s, "-t", "image/png"); assert data[:4] == b"\x89PNG", errors(s)
+    size = int.from_bytes(data[16:20], "big"), int.from_bytes(data[20:24], "big"); assert abs(size[0] - (box[2] - box[0])) < 3, size
+    p = begin(s, "capture", "area", wait=2); s.press("Escape"); assert p.poll() is not None
+    p = begin(s, "capture", "screen", wait=3); s.press("Control_L", "s"); s.until(lambda: p.poll() is not None, "save"); 
+    found = [os.path.join(a, f) for a, _, fs in os.walk(s.dir) for f in fs if f.startswith("Screenshot")]; assert len(found) == 1, found
+    cmd(s, "capture", "record", "screen"); time.sleep(2); cmd(s, "capture")       # running it again stops
+    found = [os.path.join(a, f) for a, _, fs in os.walk(s.dir) for f in fs if f.startswith("Recording")]; assert len(found) == 1, (found, calls(s))
+    info = json.loads(subprocess.run(["ffprobe", "-v", "error", "-show_streams", "-show_format", "-of", "json", found[0]], capture_output=True, text=True).stdout)
+    assert info["streams"][0]["width"] == 1600 and float(info["format"]["duration"]) > 1.5, info
+    assert not errors(s), errors(s)
+
+def delayed(s):
+    """A delay: chosen, remembered, cancelled, and used with a menu open."""
+    kept = s.dir + "/config/linux-macos-ux/capture-delay"; size = lambda: (lambda d: (int.from_bytes(d[16:20], "big"), int.from_bytes(d[20:24], "big")))(board(s, "-t", "image/png"))
+    waiting = lambda: subprocess.run(["xwininfo", "-name", "Countdown"], env=s.env, capture_output=True, text=True).stdout.count("IsViewable")
+    begin(s, "capture"); shot(s, "capture-menu"); s.press("Up"); s.press("Return"); shot(s, "capture-delays"); [s.press("Down") for _ in range(3)]; s.press("Return")   # Another number
+    for k in "4", "Return": s.press(k)
+    assert open(kept).read() == "4\n"; shot(s, "capture-menu-2"); s.press("Escape"); assert not errors(s), errors(s)
+    s.start(["/usr/bin/python3", HERE + "/entry.py", "--menu"], s.env); s.until(lambda: "menu" in s.state(), "menu window"); time.sleep(.5)
+    x, y, w, h = s.state()["menu"]["g"]
+    begin(s, "capture"); s.press("Down"); s.press("Alt_L", "d"); s.until(waiting, "countdown"); shot(s, "countdown")    # row 2, whole screen
+    mouse(s, "--click", x + 100, y + 100); s.until(lambda: "Screenshot" in s.state(), "editor"); time.sleep(.6); shot(s, "delayed-editor"); assert not waiting()
+    s.press("Return"); s.until(lambda: "Screenshot" not in s.state(), "Enter to reach the editor"); assert size() == (1600, 1000), size()
+    data = s.dir + "/menu.png"; open(data, "wb").write(board(s, "-t", "image/png"))
+    pixel = lambda a, b: subprocess.run(["ffmpeg", "-loglevel", "error", "-i", data, "-vf", f"format=rgb24,crop=1:1:{a}:{b}", "-f", "rawvideo", "-"], capture_output=True).stdout
+    assert pixel(x + 130, y + 115) == b"\xff\x00\xff", pixel(x + 130, y + 115)                       # the open menu is in the picture
+    assert pixel(1560, 960) == b"\0\0\0", pixel(1560, 960)                                          # the countdown is not
+    p = begin(s, "capture", "area", "--delay", "2", wait=.3); mouse(s, "--click", x + 100, y + 100); time.sleep(2.5); shot(s, "delayed-area")
+    mouse(s, "--drag", x + 50, y + 50, x + 250, y + 200); s.until(lambda: "Screenshot" in s.state(), "editor for the area", 5); time.sleep(.5); s.press("Return"); assert abs(size()[0] - 200) < 3, size()
+    p = begin(s, "capture", "screen", "--delay", "30"); assert waiting(); cmd(s, "capture"); s.until(lambda: p.poll() is not None, "cancel"); assert not waiting()
+    t = time.time(); cmd(s, "capture", "record", "screen", "--delay"); assert time.time() - t > 4; time.sleep(1); cmd(s, "capture"); assert "Recording saved" in calls(s)
+    for bad in "0", "x", "601": assert "whole number" in cmd(s, "capture", "area", "--delay", bad, check=False)
+    assert not errors(s), errors(s)
+
+def quick_look(s):
+    d = s.dir + "/files"; os.mkdir(d); ff = lambda *a: subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", *a], check=True, cwd=d)
+    open(d + "/b.py", "w").write("def hello():\n    return 'world'\n" * 30); os.mkdir(d + "/folder"); open(d + "/folder/in side.txt", "w").write("x")
+    ff("-i", "testsrc=s=640x360", "-frames:v", "1", "a.png"); ff("-i", "testsrc=s=320x180:d=3", "-pix_fmt", "yuv420p", "c.mp4"); ff("-i", "sine=d=2", "d.wav")
+    subprocess.run(["/usr/bin/python3", "-c", "import cairo;s=cairo.PDFSurface('e.pdf',400,500);c=cairo.Context(s);c.move_to(50,80);c.set_font_size(40);c.show_text('PDF page')"], cwd=d, check=True)
+    subprocess.run(["tar", "-czf", "f.tar.gz", "b.py"], cwd=d, check=True); open(d + "/g.bin", "wb").write(bytes(range(256)) * 9)
+    p = begin(s, "quick-look", d + "/a.png", wait=2)
+    for i, name in enumerate(["a.png", "b.py", "c.mp4", "d.wav", "e.pdf", "f.tar.gz", "g.bin", "a.png"]):
+        assert name in s.state(), (name, titles(s), errors(s)); shot(s, f"look-{i}"); s.press("Right")
+    s.press("space"); assert p.poll() is not None
+    p = begin(s, "quick-look", d + "/folder", wait=2); assert "folder" in s.state(); s.press("Escape"); assert p.poll() is not None
+    p = begin(s, "quick-look", d + "/gone.txt", wait=2); assert "gone.txt" in s.state(); s.press("Escape")
+    bad = [l for l in errors(s).split("\n") if "Traceback" in l or "Error" in l]; assert not bad, errors(s)
+
+def file_search(s):
+    """Ctrl+Space previews a file and comes back with the same search."""
+    open(s.dir + "/find me.txt", "w").write("x"); open(s.dir + "/other.txt", "w").write("x")
+    begin(s, "spotlight", "--files", wait=2); s.press("f"); s.press("i"); s.press("n"); s.press("d"); time.sleep(.5)
+    s.press("Control_L", "space"); s.until(lambda: "find me.txt" in s.state(), "preview"); s.press("space"); time.sleep(1.5); shot(s, "file-search")
+    s.press("Control_L", "space"); s.until(lambda: "find me.txt" in s.state(), "preview again"); s.press("Escape"); time.sleep(1); s.press("Escape")
+    assert not errors(s), errors(s)
+
+def gear(s):
+    """The settings view: by the gear, by key, from files, and the dock's options."""
+    subprocess.run([ROOT + "/scripts/setup-toggles.sh"], env=s.env, check=True, stdout=subprocess.DEVNULL)
+    open(s.dir + "/standins/plank", "w").write(f'#!/bin/sh\necho "plank $*" >> {s.calls}\n'); os.chmod(s.dir + "/standins/plank", 0o755)
+    open(s.dir + "/config/linux-macos-ux/dock-panels", "w").write("1\n2\n")               # the dock counts as on
+    get = lambda k: subprocess.run(["gsettings", "get", "net.launchpad.plank.dock.settings:/net/launchpad/plank/docks/dock1/", k], env=s.env, capture_output=True, text=True).stdout.strip().strip("'")
+    p = begin(s, "spotlight", wait=2); shot(s, "gear"); mouse(s, "--click", 1144, 290); time.sleep(2); shot(s, "gear-list")
+    s.press("Down"); s.press("Return"); time.sleep(.5); shot(s, "gear-place"); [s.press("Up") for _ in range(3)]; s.press("Return"); time.sleep(1.5)
+    assert (get("position"), get("alignment")) == ("right", "center"), (get("position"), get("alignment"), errors(s))
+    s.press("Down"); s.press("Return"); time.sleep(.5); s.press("a"); s.press("l"); s.press("w"); s.press("Return"); time.sleep(1.5); assert get("hide-mode") == "auto", get("hide-mode")
+    cmd(s, "dock", "autohide", "app"); assert get("hide-mode") == "intelligent"
+    shot(s, "gear-after"); s.press("Tab"); time.sleep(1); assert p.poll() is None; s.press("Tab"); time.sleep(1); shot(s, "gear-files")            # apps, then files
+    s.press("Alt_L", "s"); time.sleep(1.5); [s.press("Down") for _ in range(3)]; s.press("Return"); s.until(lambda: p.poll() is not None, "the end")
+    assert "plank --preferences" in calls(s), calls(s)
+    p = begin(s, "spotlight", wait=2); s.press("Alt_L", "s"); time.sleep(1.5); s.press("c"); s.press("o"); s.press("r"); shot(s, "gear-filter"); s.press("Escape"); time.sleep(.5); assert p.poll() is not None
+    assert not errors(s), errors(s)
+
+def thunar(s):
+    """The setup script: keys through Xfce, and Space in the file manager."""
+    d = s.dir + "/files"; os.mkdir(d); [open(f"{d}/{n}.txt", "w").write(n * 20) for n in ("aaa", "bbb")]
+    c = s.dir + "/config/Thunar"; os.mkdir(c)
+    open(c + "/uca.xml", "w").write('<?xml version="1.0"?>\n<actions>\n<action>\n<name>Mine</name>\n<unique-id>1-1</unique-id>\n<command>true</command>\n<patterns>*</patterns>\n<directories/>\n</action>\n</actions>\n')
+    # Thunar may be running on the real display; the setup script must look at it as a stranger
+    open(s.dir + "/standins/pgrep", "w").write("#!/bin/sh\nexit 1\n"); os.chmod(s.dir + "/standins/pgrep", 0o755)
+    for _ in 1, 2:
+        p = subprocess.run([ROOT + "/scripts/setup-extras.sh"], env=s.env, capture_output=True, text=True); assert p.returncode == 0, p.stdout + p.stderr
+    text = open(c + "/uca.xml").read(); assert text.count("<action>") == 2 and "Mine" in text, text
+    assert "Clipboard history" in cmd(s, "shortcuts", "--print") and "Edit zones" in cmd(s, "shortcuts", "--print")
+    subprocess.run(["xfconf-query", "-c", "xfce4-keyboard-shortcuts", "-p", "/commands/custom/override", "-n", "-t", "bool", "-s", "true"], env=s.env)
+    s.start(["xfsettingsd", "--no-daemon"], s.env); time.sleep(2)
+    s.press("Super_L", "Escape"); s.until(lambda: "Quick settings" in s.state(), "quick settings by key"); s.press("Escape")
+    s.open("AppA", "k1"); s.press("Super_L", "z"); s.until(lambda: "Snap layouts" in s.state(), "snap layouts by key"); s.press("Escape"); s.close("k1")
+    s.press("Super_L", "Shift_L", "z"); time.sleep(1.5); shot(s, "zones-editor"); s.press("Escape")
+    s.start(["thunar", d], s.env); s.until(lambda: "files - Thunar" in s.state(), "thunar", 40); time.sleep(1.5)
+    s.press("Down"); s.press("space"); s.until(lambda: any(t.endswith(".txt") for t in s.state()), "quick look"); shot(s, "thunar-look"); s.press("space"); time.sleep(.5)
+    assert not [t for t in s.state() if t.endswith(".txt")]
+    s.press("Control_L", "l"); s.press("space"); time.sleep(1); assert not [t for t in s.state() if t.endswith(".txt")], "Space in the location bar opened a file"
+
+SCENARIOS = {f.__name__: f for f in (thunar, file_search, gear, capture, delayed, clipboard, quick_look, workspaces, quick_settings, jump, focus, zones, side_zones, snap)}
+live.SCENARIOS = {n: ((lambda s, f=f: (prepare(s), f(s))), {}) for n, f in SCENARIOS.items()}
+if __name__ == "__main__":
+    names = sys.argv[1:] or list(SCENARIOS)
+    with live.ThreadPoolExecutor(4) as ex: results = list(ex.map(live.run, names))
+    for n, err, t in results: print(f"{'FAIL' if err else 'ok  '} {n} ({t:.0f}s)" + (f"\n{err}" if err else ""))
+    sys.exit(any(e for _, e, _ in results))

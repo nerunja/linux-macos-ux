@@ -1,0 +1,277 @@
+#!/usr/bin/python3
+"""Snap layouts: pick a layout and a place in it for this window, then windows for the other places.
+Click a place, or press the layout's number and then the place's. Esc closes it.
+Your own layouts: ~/.config/linux-macos-ux/snap-layouts, one per line, in percent of the screen (x y width height):
+    Reading: 0 0 70 100, 70 0 30 100"""
+import json
+import os
+import sys
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"))
+import lmux  # noqa: E402
+from gi.repository import Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
+
+NAME = "org.lmux.Snap"
+T = 100 / 3
+LAYOUTS = [
+    ("Halves", [(0, 0, 50, 100), (50, 0, 50, 100)]),
+    ("Wide left", [(0, 0, 2 * T, 100), (2 * T, 0, T, 100)]),
+    ("Wide right", [(0, 0, T, 100), (T, 0, 2 * T, 100)]),
+    ("Thirds", [(0, 0, T, 100), (T, 0, T, 100), (2 * T, 0, T, 100)]),
+    ("Wide middle", [(0, 0, 25, 100), (25, 0, 50, 100), (75, 0, 25, 100)]),
+    ("Half and two", [(0, 0, 50, 100), (50, 0, 50, 50), (50, 50, 50, 50)]),
+    ("Two and half", [(0, 0, 50, 50), (0, 50, 50, 50), (50, 0, 50, 100)]),
+    ("Quarters", [(0, 0, 50, 50), (50, 0, 50, 50), (0, 50, 50, 50), (50, 50, 50, 50)]),
+]
+CSS = b"""
+.lmux button.zone { border-radius: 5px; padding: 0; background: #55555e; font-size: 16px; }
+.lmux button.zone:hover, .lmux button.zone:focus { background: #0a84ff; outline: none; }
+.lmux .picked button.zone { background: #2f5f94; } .lmux .picked button.zone:hover { background: #0a84ff; }
+"""
+
+
+def own_layouts():
+    """The user's layouts, and the lines that make no sense."""
+    good, bad = [], []
+    try:
+        with open(lmux.CONFIG + "/snap-layouts", encoding="utf-8") as f:
+            lines = [l.strip() for l in f]
+    except OSError:
+        return good, bad
+    for line in lines:
+        if not line or line.startswith("#"):
+            continue
+        name, _, places = line.partition(":")
+        try:
+            zones = [tuple(float(n) for n in p.split()) for p in places.split(",")]
+            if not all(len(z) == 4 and min(z[:2]) >= 0 and min(z[2:]) >= 5 and z[0] + z[2] <= 100.5 and z[1] + z[3] <= 100.5
+                       for z in zones):
+                raise ValueError
+            good.append((name.strip(), zones))
+        except ValueError:
+            bad.append(line)
+    return good, bad
+
+
+def layouts(state):
+    out = LAYOUTS
+    if state["area"]["height"] > state["area"]["width"]:  # an upright screen: turn them
+        out = [(n, [(y, x, h, w) for x, y, w, h in zs]) for n, zs in out]
+    mine, bad = own_layouts()
+    if bad:
+        lmux.notify("Snap layouts", "Not understood in snap-layouts: " + bad[0], "dialog-warning")
+    out = out + mine
+    key = lambda zs: sorted(tuple(round(n) for n in z) for z in zs)
+    zones = [tuple(z) for z in state["zones"]]
+    apart = all(a[0] + a[2] <= b[0] + 1 or b[0] + b[2] <= a[0] + 1 or a[1] + a[3] <= b[1] + 1 or b[1] + b[3] <= a[1] + 1
+                for i, a in enumerate(zones) for b in zones[i + 1:])  # zones for dragging may overlap; a layout may not
+    if len(zones) > 1 and apart and key(zones) not in [key(zs) for _, zs in out]:
+        out.append(("Your zones", zones))
+    return out
+
+
+class Popup(Gtk.Window):
+    def __init__(self, title):
+        super().__init__(title=title, decorated=False, resizable=False, skip_taskbar_hint=True, skip_pager_hint=True,
+                         type_hint=Gdk.WindowTypeHint.DIALOG)
+        self.set_keep_above(True)
+        visual = self.get_screen().get_rgba_visual()
+        if visual:
+            self.set_visual(visual)
+        lmux.style(self)
+        self.box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin=18)
+        self.add(self.box)
+        self.connect("key-press-event", lambda _, e: self.key(e))
+        self.connect("focus-out-event", lambda *_: GLib.timeout_add(150, self.lost) and False)
+
+    def key(self, e):
+        if e.keyval == Gdk.KEY_Escape:
+            Gtk.main_quit()
+            return True
+        return False
+
+    def lost(self):
+        if self.get_mapped() and not self.is_active():
+            Gtk.main_quit()
+        return False
+
+    def open(self):
+        self.show_all()
+        self.present_with_time(lmux.now())
+
+
+class Picker(Popup):
+    """All layouts as small drawings."""
+    def __init__(self, snap):
+        super().__init__("Snap layouts")
+        self.snap, self.picked, self.cards = snap, None, []
+        area = snap.state["area"]
+        w = 168
+        h = round(w * area["height"] / area["width"])
+        if h > 150:
+            w, h = round(150 * area["width"] / area["height"]), 150
+        grid = Gtk.Grid(row_spacing=16, column_spacing=16)
+        self.box.add(grid)
+        for i, (name, zones) in enumerate(snap.layouts):
+            card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            draw = Gtk.Fixed()
+            draw.set_size_request(w, h)
+            buttons = []
+            for n, (x, y, zw, zh) in enumerate(zones):
+                b = Gtk.Button(label="")
+                b.get_style_context().add_class("zone")
+                b.get_accessible().set_name(f"{name}, place {n + 1}")
+                b.set_size_request(max(8, round(zw * w / 100) - 4), max(8, round(zh * h / 100) - 4))
+                b.connect("clicked", lambda _, i=i, n=n: snap.choose(i, n))
+                draw.put(b, round(x * w / 100), round(y * h / 100))
+                buttons.append(b)
+            card.add(draw)
+            text = Gtk.Label(label=f"{i + 1}  {name}" if i < 9 else name, xalign=0, ellipsize=Pango.EllipsizeMode.END, max_width_chars=18)
+            text.get_style_context().add_class("dim")
+            card.add(text)
+            grid.attach(card, i % 4, i // 4, 1, 1)
+            self.cards.append((card, buttons))
+        foot = Gtk.Box(spacing=12)
+        self.hint = Gtk.Label(label="Click a place, or press a layout's number", xalign=0)
+        self.hint.get_style_context().add_class("dim")
+        foot.pack_start(self.hint, True, True, 0)
+        edit = Gtk.Button(label="Edit drag zones")
+        edit.connect("clicked", lambda _: (self.hide(), lmux.kwin_action("Edit Tiles"), Gtk.main_quit()))
+        foot.add(edit)
+        self.box.add(foot)
+        self.connect("size-allocate", lambda _, a: self.middle(a))
+
+    def middle(self, size):
+        a, f = self.snap.state["area"], self.get_scale_factor()
+        self.move(int(a["x"] / f + (a["width"] / f - size.width) / 2), int(a["y"] / f + (a["height"] / f - size.height) / 4))
+
+    def pick(self, i):
+        for j, (card, buttons) in enumerate(self.cards):
+            on = j == i
+            (card.get_style_context().add_class if on else card.get_style_context().remove_class)("picked")
+            for n, b in enumerate(buttons):
+                b.set_label(str(n + 1) if on else "")
+        self.picked = i
+        self.hint.set_text("Click a place, or press a layout's number" if i is None else "Press the place's number. Esc goes back")
+
+    def key(self, e):
+        if e.keyval == Gdk.KEY_Escape and self.picked is not None:
+            self.pick(None)
+            return True
+        n = Gdk.keyval_to_unicode(e.keyval) - ord("1")
+        if 0 <= n < 9 and not e.state & (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.MOD1_MASK):
+            if self.picked is None:
+                if n < len(self.cards):
+                    self.pick(n)
+            elif n < len(self.cards[self.picked][1]):
+                self.snap.choose(self.picked, n)
+            return True
+        return super().key(e)
+
+
+class Filler(Popup):
+    """Sits in an empty place and offers the other windows for it."""
+    def __init__(self, snap, zone):
+        super().__init__("Choose a window")
+        a, gap, f = snap.state["area"], snap.state["gap"], self.get_scale_factor()
+        x, y, w, h = (zone[0] / 100 * (a["width"] - gap), zone[1] / 100 * (a["height"] - gap),
+                      zone[2] / 100 * (a["width"] - gap) - gap, zone[3] / 100 * (a["height"] - gap) - gap)
+        self.set_size_request(int(w / f), int(h / f))
+        self.move(int((a["x"] + gap + x) / f), int((a["y"] + gap + y) / f))
+        text = Gtk.Label(label="Choose a window for this space. Esc leaves it empty.", wrap=True, max_width_chars=20)
+        text.get_style_context().add_class("dim")
+        self.box.add(text)
+        rows = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER)
+        for win in snap.left:
+            b = Gtk.Button()
+            r = Gtk.Box(spacing=10)
+            r.add(snap.icon(win))
+            r.add(Gtk.Label(label=win["title"] or win["app"], xalign=0, ellipsize=Pango.EllipsizeMode.END, width_chars=8,
+                            max_width_chars=max(8, min(44, int(w / f / 11) - 10))))
+            b.add(r)
+            b.connect("clicked", lambda _, win=win: snap.fill(zone, win))
+            rows.add(b)
+        scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, vexpand=True)
+        scroll.add(rows)
+        self.box.add(scroll)
+
+
+class Snap:
+    """Talks to the tiling script, which knows the windows and moves them (see "lmux Snap" in tiling/src/kwin.js)."""
+    def __init__(self):
+        self.state, self.jobs, self.popup, self.after = None, [], None, None
+        info = Gio.DBusNodeInfo.new_for_xml(f'<node><interface name="{NAME}"><method name="Exchange">'
+                                            '<arg type="s" direction="in"/><arg type="s" direction="out"/></method></interface></node>')
+        bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        bus.register_object_with_closures2("/", info.interfaces[0], self.exchange, None, None)
+        Gio.bus_own_name_on_connection(bus, NAME, Gio.BusNameOwnerFlags.NONE, lambda *_: self.ask(), None)
+
+    def ask(self):
+        self.patience = GLib.timeout_add(3000, self.no_answer)
+        lmux.kwin_action("lmux Snap")
+
+    def no_answer(self):
+        lmux.notify("Snap layouts", "The tiling script did not answer. Run tiling/install.sh.", "dialog-warning")
+        Gtk.main_quit()
+
+    def exchange(self, _bus, _sender, _path, _interface, _method, args, call):
+        """The script reports the windows and gets back what to place."""
+        GLib.source_remove(self.patience)
+        jobs, self.jobs = self.jobs, []
+        call.return_value(GLib.Variant("(s)", (json.dumps(jobs),)))
+        if self.state is None:
+            self.state = json.loads(args[0])
+            self.layouts = layouts(self.state)
+            self.left = self.state["windows"]
+            self.popup = Picker(self)
+            self.popup.open()
+        else:
+            GLib.timeout_add(120, self.next)  # KWin has yet to act on the answer
+
+    def place(self, zone, win):
+        self.left = [w for w in self.left if w is not win]
+        self.jobs = [{"id": win["id"], "zone": zone}]
+        self.popup.destroy()
+        self.ask()
+
+    def choose(self, layout, n):
+        zones = self.layouts[layout][1]
+        self.empty = [z for i, z in enumerate(zones) if i != n]
+        this = next((w for w in self.left if w["active"]), None)
+        if this:
+            self.place(zones[n], this)
+        else:  # no window in use: ask for this place first
+            self.empty.insert(0, zones[n])
+            self.popup.destroy()
+            self.next()
+
+    def fill(self, zone, win):
+        self.empty.remove(zone)
+        self.place(zone, win)
+
+    def next(self):
+        if not self.empty or not self.left:
+            Gtk.main_quit()
+            return False
+        self.popup = Filler(self, self.empty[0])
+        self.popup.open()
+        return False
+
+    def icon(self, win):
+        info = lmux.app(win["desktop"]) if win["desktop"] else None
+        info = info or lmux.app_for([win["app"]])
+        icon = info.get_icon() if info else None
+        image = Gtk.Image.new_from_gicon(icon or Gio.ThemedIcon.new("application-x-executable"), Gtk.IconSize.DND)
+        image.set_pixel_size(32)
+        return image
+
+
+if __name__ == "__main__":
+    lock = lmux.only_one("snap")
+    if not lock:  # the key closes it again
+        lmux.stop_other("snap")
+        sys.exit()
+    extra = Gtk.CssProvider()
+    extra.load_from_data(CSS)
+    Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), extra, Gtk.STYLE_PROVIDER_PRIORITY_USER + 1)
+    snap = Snap()
+    Gtk.main()

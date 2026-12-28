@@ -42,6 +42,21 @@ test("neighbour", () => {
     assert.equal(L.neighbour(r, 1, "down"), 2);
     assert.equal(L.neighbour(r, 2, "left"), 0);
 });
+test("snap places: exact gaps, and the same outer edge as dwindle", () => {
+    const [a, b, c] = [[0, 0, 100 / 3, 100], [100 / 3, 0, 200 / 3, 50], [100 / 3, 50, 200 / 3, 50]].map((z) => L.zoneRect(z, area, 8));
+    assert.equal(a.x, 8); assert.equal(a.height, 2118);
+    assert.equal(b.x - a.x - a.width, 8); assert.equal(c.y - b.y - b.height, 8);
+    assert.equal(b.x + b.width, 3832); assert.equal(c.y + c.height, 2152);
+    assert.deepEqual(L.zoneRect([50, 0, 50, 100], area, 8), L.dwindle(2, area, 8, 0.5)[1]);
+});
+test("neighbours follow a shared edge", () => {
+    const q = [[0, 0, 50, 50], [50, 0, 50, 50], [0, 50, 50, 50], [50, 50, 50, 50]].map((z) => L.zoneRect(z, area, 8));
+    const now = { ...q[0], width: q[0].width + 200 }, r = q.map((o) => L.followEdges(q[0], now, o, 8));
+    assert.deepEqual(r[0], now);
+    assert.equal(r[1].x, q[1].x + 200); assert.equal(r[1].x + r[1].width, q[1].x + q[1].width);
+    assert.equal(r[2].width, q[2].width + 200); assert.equal(r[3].x, q[3].x + 200);
+    r.forEach((o, i) => { assert.equal(o.y, q[i].y); assert.equal(o.height, q[i].height); });
+});
 test("lists and ratio limits", () => {
     assert.deepEqual(L.parseList(" Plank, ,XTerm"), ["plank", "xterm"]);
     assert.equal(L.clampRatio(0.95), 0.8);

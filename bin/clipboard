@@ -1,0 +1,134 @@
+#!/usr/bin/python3
+"""Clipboard history: text and pictures you copied, newest first.
+
+  clipboard           choose one; Enter pastes it, Alt+Enter only copies it, Alt+Delete removes it
+  clipboard --watch   record what is copied (started at login)
+
+The history is kept in memory-backed storage and is gone after you log out.
+Copies that a password manager marks as secret are not recorded.
+"""
+import hashlib
+import os
+import sys
+import time
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"))
+import lmux  # noqa: E402
+
+DIR = lmux.runtime("clipboard")
+PAUSED = lmux.runtime("clipboard-paused")
+TEXTS, PICTURES, LONGEST = 100, 15, 1_000_000
+SECRET = "x-kde-passwordManagerHint"
+
+
+def entries():
+    """Files of the history, newest first."""
+    try:
+        found = [(e.stat().st_mtime_ns, e.path) for e in os.scandir(DIR) if e.name.endswith((".txt", ".png"))]
+    except FileNotFoundError:
+        return []
+    return [p for _, p in sorted(found, reverse=True)]
+
+
+def keep(data, kind):
+    os.makedirs(DIR, mode=0o700, exist_ok=True)
+    path = f"{DIR}/{hashlib.sha256(data).hexdigest()[:32]}.{kind}"  # the same copy again just moves to the top
+    with open(path + ".new", "wb") as f:
+        f.write(data)
+    os.replace(path + ".new", path)
+    for kind, most in ("txt", TEXTS), ("png", PICTURES):
+        for old in [p for p in entries() if p.endswith(kind)][most:]:
+            os.unlink(old)
+
+
+def watch():
+    lock = lmux.only_one("clipboard-watch")
+    if not lock:
+        return
+    from gi.repository import Gdk, GLib, Gtk
+    board = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
+
+    def text(_, value):
+        if value and value.strip() and len(value) <= LONGEST:
+            keep(value.encode("utf-8", "surrogatepass"), "txt")
+
+    def picture(_, pixbuf):
+        if pixbuf:
+            keep(pixbuf.save_to_bufferv("png", ["compression"], ["1"])[1], "png")
+
+    def targets(_, atoms, *rest):
+        have = [a.name() for a in atoms or []]
+        if SECRET in have or os.path.exists(PAUSED):
+            return
+        if any(n in have for n in ("UTF8_STRING", "STRING", "text/plain")):
+            board.request_text(text)
+        elif any(n.startswith("image/") for n in have):
+            board.request_image(picture)
+
+    pending = []
+
+    def look():
+        pending.clear()
+        board.request_contents(Gdk.Atom.intern("TARGETS", False), lambda b, d: targets(b, d.get_targets()[1]))
+        return False
+
+    def changed(*_):  # apps often take the clipboard several times in a row
+        if pending:
+            GLib.source_remove(pending.pop())
+        pending.append(GLib.timeout_add(80, look))
+
+    board.connect("owner-change", changed)
+    look()
+    Gtk.main()
+
+
+def copy(path):
+    kind = [] if path.endswith(".txt") else ["-t", "image/png"]
+    lmux.start("xclip", "-selection", "clipboard", *kind, "-i", path)
+
+
+def paste():
+    time.sleep(.25)  # let the menu close and the window get the focus back
+    w = lmux.screen().get_active_window()
+    terminal = w and any(c.lower() in lmux.TERMINALS for c in lmux.classes(w))
+    lmux.press(*(["Control_L", "Shift_L", "v"] if terminal else ["Control_L", "v"]))
+
+
+def label(path):
+    if path.endswith(".png"):
+        return "Picture  ·  " + time.strftime("%H:%M", time.localtime(os.path.getmtime(path))), path
+    with open(path, encoding="utf-8", errors="replace") as f:
+        return f.read(300).strip(), ""
+
+
+def choose():
+    at = 0
+    while True:
+        paths, paused = entries(), os.path.exists(PAUSED)
+        rows = [label(p) for p in paths]
+        rows.append(("Start recording copies again" if paused else "Stop recording copies for now", "media-playback-pause"))
+        if paths:
+            rows.append(("Clear the clipboard history", "edit-clear"))
+        got = lmux.menu(rows, "Enter: paste  ·  Alt+Enter: copy  ·  Alt+Del: remove", "Clipboard history",
+                        keys=("Alt+Return", "Alt+Delete"), width=900, selected=at)
+        if not got:
+            return
+        i, key = got
+        if i == len(paths):
+            os.unlink(PAUSED) if paused else open(PAUSED, "w").close()
+            return lmux.notify("Clipboard history", "Recording again." if paused else "Copies are not recorded until you turn it back on.")
+        if i > len(paths):
+            for p in paths:
+                os.unlink(p)
+            return
+        if key == 2:
+            os.unlink(paths[i])
+            at = max(0, min(i, len(paths) - 2))
+            continue
+        copy(paths[i])
+        if key == 0:
+            paste()
+        return
+
+
+if __name__ == "__main__":
+    watch() if "--watch" in sys.argv[1:] else choose()
