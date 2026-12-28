@@ -61,6 +61,7 @@ class Popup(Gtk.Window):
         super().__init__(title=title, decorated=False, resizable=False, skip_taskbar_hint=True, skip_pager_hint=True,
                          type_hint=Gdk.WindowTypeHint.DIALOG)
         self.set_keep_above(True)
+        lmux.layer(self)
         visual = self.get_screen().get_rgba_visual()
         if visual:
             self.set_visual(visual)
@@ -129,6 +130,8 @@ class Picker(Popup):
 
     def middle(self, size):
         a, f = self.snap.state["area"], self.get_scale_factor()
+        if lmux.layer(self, top=max(0, (a["height"] - size.height) / 4)):
+            return
         self.move(int(a["x"] / f + (a["width"] / f - size.width) / 2), int(a["y"] / f + (a["height"] / f - size.height) / 4))
 
     def pick(self, i):
@@ -163,7 +166,8 @@ class Filler(Popup):
         x, y, w, h = (zone[0] / 100 * (a["width"] - gap), zone[1] / 100 * (a["height"] - gap),
                       zone[2] / 100 * (a["width"] - gap) - gap, zone[3] / 100 * (a["height"] - gap) - gap)
         self.set_size_request(int(w / f), int(h / f))
-        self.move(int((a["x"] + gap + x) / f), int((a["y"] + gap + y) / f))
+        if not lmux.layer(self, left=gap + x, top=gap + y):
+            self.move(int((a["x"] + gap + x) / f), int((a["y"] + gap + y) / f))
         text = Gtk.Label(label="Choose a window for this space. Esc leaves it empty.", wrap=True, max_width_chars=20)
         text.get_style_context().add_class("dim")
         self.box.add(text)

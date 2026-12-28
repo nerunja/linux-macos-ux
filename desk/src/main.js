@@ -6,7 +6,10 @@ var CLASS = "lmux-scratchpad"; // the terminal started by lmux-scratchpad.deskto
 var pad = null;                // { window, before, own }
 
 function rect(r) { return { x: r.x, y: r.y, width: r.width, height: r.height }; }
-function isOwn(w) { return String(w.resourceClass).toLowerCase() === CLASS; }
+function isOwn(w) { // on Wayland the terminal cannot be given a class, so its title has to do
+    var c = String(w.resourceClass).toLowerCase();
+    return c === CLASS || c === "xfce4-terminal" && w.caption === "Scratchpad";
+}
 
 function place() {
     if (!pad) return;

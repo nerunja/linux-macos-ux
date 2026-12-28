@@ -273,16 +273,15 @@ function snapTo(id, zone, screen, was) {
     later();
 }
 
-// The bar that snapbar/ shows during a drag is one of KWin's own windows, found by its place. Both sides work out its
-// cells from the same function.
+// The bar that snapbar/ shows during a drag. Both sides work out when it shows and its cells in the same way.
 var barFor = null; // the window being dragged while the bar shows
+var haveBar = false;
 function dragStep(w) {
     if (!w.move) return;
     var b = snapBar(workspace.clientArea(KWin.PlacementArea, w.output, workspace.currentDesktop));
-    barFor = workspace.windowList().some(function (o) {
-        var g = o.frameGeometry;
-        return !o.managed && !o.hidden && g.x === b.x && g.y === b.y && g.width === b.width && g.height === b.height;
-    }) ? { id: idOf(w), bar: b } : null;
+    var a = workspace.clientArea(KWin.PlacementArea, w.output, workspace.currentDesktop), p = workspace.cursorPos;
+    var on = barFor ? inside(p, b, 50) : haveBar && p.y <= a.y + 12 && p.x >= b.x && p.x <= b.x + b.width;
+    barFor = on ? { id: idOf(w), bar: b } : null;
 }
 
 function snap() {
@@ -363,6 +362,8 @@ function watch(w) {
     w.interactiveMoveResizeStarted.connect(function () { 
         dragStart[idOf(w)] = copyRect(w.frameGeometry);
         dragStart[idOf(w)].tile = w.tile;
+        haveBar = false;
+        callDBus("org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting", "isScriptLoaded", "lmux-snapbar", function (yes) { haveBar = yes; });
     });
     w.interactiveMoveResizeStepped.connect(function () { dragStep(w); });
     w.interactiveMoveResizeFinished.connect(function () { dragDone(w); });

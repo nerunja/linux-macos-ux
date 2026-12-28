@@ -102,13 +102,15 @@ def save(name):
     return f"Saved “{name.strip()}” with {len(entries)} window{'s' if len(entries) > 1 else ''}."
 
 
-def pump(until, limit):
+def pump(s, until, limit):
     """Handle window events until the condition holds."""
     from gi.repository import GLib
     end = time.time() + limit
     while time.time() < end:
         while GLib.MainContext.default().iteration(False):
             pass
+        if lmux.WAYLAND:
+            s.force_update()
         got = until()
         if got:
             return got
@@ -125,7 +127,6 @@ def reopen(name):
     except ValueError as e:
         return f"{path(name)} cannot be read: {e}"
     s = lmux.screen()
-    from gi.repository import Wnck
     space = s.get_active_workspace()
     if on_this(s):
         used = {w.get_workspace() for w in s.get_windows() if lmux.normal(w)}
@@ -133,7 +134,7 @@ def reopen(name):
         if not space:
             return "Every workspace is in use. Close or move some windows first."
         space.activate(lmux.now())
-        pump(lambda: s.get_active_workspace() == space, 3)
+        pump(s, lambda: s.get_active_workspace() == space, 3)
     missing = []
     for e in entries:
         info = lmux.app(e["app"])
@@ -154,22 +155,26 @@ def reopen(name):
             for w in s.get_windows():
                 if w.get_xid() not in before and lmux.normal(w) and (not known or known & {c.lower() for c in lmux.classes(w)}):
                     return w
-        w = pump(new, WAIT)
+        w = pump(s, new, WAIT)
         if not w:
             missing.append(e["app"][:-8])
             continue
         if w.get_workspace() != space:
             w.move_to_workspace(space)
-        pump(lambda: False, .4)  # let the app finish its own sizing
+        pump(s, lambda: False, .4)  # let the app finish its own sizing
         if e.get("maximized"):
             w.maximize()
         else:
             if w.is_maximized():
                 w.unmaximize()
             x, y, ww, hh = (round(v * r) for v, r in zip(e["place"], (s.get_width(), s.get_height()) * 2))
+            if lmux.WAYLAND:
+                w.put(x, y, ww, hh)
+                continue
+            from gi.repository import Wnck
             m = Wnck.WindowMoveResizeMask
             w.set_geometry(Wnck.WindowGravity.STATIC, m.X | m.Y | m.WIDTH | m.HEIGHT, x, y, ww, hh)
-        pump(lambda: False, .1)
+        pump(s, lambda: False, .1)
     lmux.now()
     lmux.kwin_action("lmux Retile")  # does nothing when tiling is off
     return f"These did not open: {', '.join(missing)}." if missing else f"Opened “{name}”."

@@ -25,7 +25,8 @@ def fill(text):
 
 def new():
     try:
-        text = subprocess.run(["xclip", "-selection", "clipboard", "-o", "-t", "UTF8_STRING"], capture_output=True, timeout=3).stdout
+        text = lmux.klipper("getClipboardContents").encode() if lmux.WAYLAND else \
+            subprocess.run(["xclip", "-selection", "clipboard", "-o", "-t", "UTF8_STRING"], capture_output=True, timeout=3).stdout
     except subprocess.TimeoutExpired:
         text = b""
     if not text.strip():

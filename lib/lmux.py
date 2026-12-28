@@ -1,4 +1,4 @@
-"""Shared by the commands in bin/: paths, menus, apps and windows. X11 only."""
+"""Shared by the commands in bin/: paths, menus, apps and windows. For Xfce on X11, and Plasma on Wayland."""
 import ctypes
 import fcntl
 import json
@@ -17,6 +17,7 @@ HOME = os.path.expanduser("~")
 CONFIG = (os.environ.get("XDG_CONFIG_HOME") or HOME + "/.config") + "/linux-macos-ux"
 RUNTIME = (os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}") + "/linux-macos-ux"  # memory only
 BIN = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "bin")
+WAYLAND = os.environ.get("XDG_SESSION_TYPE") == "wayland" and bool(os.environ.get("WAYLAND_DISPLAY"))
 TERMINALS = "xfce4-terminal gnome-terminal konsole xterm uxterm alacritty kitty foot wezterm tilix lmux-scratchpad".split()
 
 
@@ -136,6 +137,9 @@ def launch(info, new_window=False):
 # --- windows ---
 
 def screen():
+    if WAYLAND:
+        import kwin
+        return kwin.Screen()
     gi.require_version("Wnck", "3.0")
     from gi.repository import Wnck
     Wnck.set_client_type(Wnck.ClientType.PAGER)  # KWin lets a pager switch windows
@@ -149,6 +153,8 @@ def classes(w):
 
 
 def normal(w):
+    if WAYLAND:
+        return w.is_normal()
     return w.get_window_type().value_nick == "normal" and not w.is_skip_tasklist()
 
 
@@ -156,7 +162,9 @@ _clock = None
 
 
 def now():
-    """The X server's current time, needed to switch windows."""
+    """The X server's current time, needed to switch windows. Wayland has no such thing."""
+    if WAYLAND:
+        return 0
     gi.require_version("GdkX11", "3.0")
     from gi.repository import Gdk, GdkX11
     global _clock
@@ -191,13 +199,23 @@ def press(*keys):
             time.sleep(.02)
 
 
+def klipper(method, *args):
+    """KDE's clipboard history. It keeps the text after we have gone."""
+    out = run("busctl", "--user", "--json=short", "call", "org.kde.klipper", "/klipper", "org.kde.klipper.klipper", method, *args)
+    return (json.loads(out).get("data") or [""])[0] if out else ""
+
+
 def copy_text(text):
+    if WAYLAND:
+        return klipper("setClipboardContents", "s", text)
     # xclip stays behind to hand the text out, so it must not hold our output open
     subprocess.run(["xclip", "-selection", "clipboard"], input=text.encode("utf-8", "replace"), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 def paste():
-    """Paste into the window in front, once a menu has closed."""
+    """Paste into the window in front, once a menu has closed. Wayland does not let programs press keys, so there you do it."""
+    if WAYLAND:
+        return notify("Copied", "Press Ctrl+V to paste it, or Ctrl+Shift+V in a terminal.", "edit-paste")
     time.sleep(.25)  # let the window get the focus back
     w = screen().get_active_window()
     terminal = w and any(c.lower() in TERMINALS for c in classes(w))
@@ -211,6 +229,25 @@ def kwin_action(name):
 
 
 # --- GTK look ---
+
+def layer(w, keyboard=True, **edges):
+    """On Wayland a window cannot place itself; this puts it over the others, at a distance from the edges given (top, left,
+    right, bottom) or else in the middle. Returns False on X11. The first call must come before the window is shown."""
+    if not WAYLAND:
+        return False
+    gi.require_version("GtkLayerShell", "0.1")
+    from gi.repository import GtkLayerShell as L
+    if not L.is_layer_window(w):
+        L.init_for_window(w)
+        L.set_namespace(w, "lmux")
+        L.set_layer(w, L.Layer.OVERLAY)
+        L.set_keyboard_mode(w, L.KeyboardMode.ON_DEMAND if keyboard else L.KeyboardMode.NONE)
+    for name, distance in edges.items():
+        edge = getattr(L.Edge, name.upper())
+        L.set_anchor(w, edge, True)
+        L.set_margin(w, edge, int(distance))
+    return True
+
 
 CSS = b"""
 .lmux { background-color: #26262a; color: #f2f2f7; border-radius: 14px; font-family: "Noto Sans"; font-size: 14px; }
