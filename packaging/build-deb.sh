@@ -29,7 +29,8 @@ depends="$(sed -n '/^packages=(/,/^)/p' "$lib/setup.sh" | grep -vE '^ *#|[()]' |
 building="$(sed -n 's/^building=(\(.*\))$/\1/p' "$lib/setup.sh" | sed 's/ /, /g')"
 # Each desktop brings its own half of these, so that neither pulls in the other.
 depends="${depends/kwin-x11/kwin-x11 | kwin-wayland}"
-plasma="$(sed -n '/^plasma_packages=(/,/^)/p' "$lib/setup.sh" | grep -vE '[()]$' | xargs -n1 | grep -vxFf <(tr -d ' ' <<< "$depends" | tr ',' '\n') | xargs | sed 's/ /, /g')"
+for p in pavucontrol nm-connection-editor blueman; do depends="${depends/$p/$p | plasma-workspace}"; done
+plasma="$(sed -n '/^plasma_packages=(/,/^)/p' "$lib/setup.sh" | grep -vE '[()]$' | xargs -n1 | grep -vxFf <(tr -d ' ' <<< "$depends" | tr ',|' '\n\n') | xargs | sed 's/ /, /g')"
 who="$(git -C "$repo" log -1 --format='%an <%ae>')"
 cat > "$root/DEBIAN/control" <<C
 Package: $name
