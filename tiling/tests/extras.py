@@ -132,7 +132,7 @@ def modes(s):
     """Icons in the panel, and messages: large, small or none."""
     told = live.listen(s, "tray"); icons = lambda: ([m[1] for m in told() if m[0] == "icons"] or [{}])[-1]; notes = lambda: [m[1:] for m in told() if m[0] == "note"]
     shows = lambda: "IsViewable" in subprocess.run(["xwininfo", "-name", "lmux-message"], env=s.env, capture_output=True, text=True).stdout
-    s.key("Tile All"); p = begin(s, "modes"); s.until(lambda: icons() == {"lmux-tiling": "Tiling: all apps"}, "an icon for what was on before"); assert not shows()
+    s.env["LMUX_TRAY"] = "new"; s.key("Tile All"); p = begin(s, "modes"); s.until(lambda: icons() == {"lmux-tiling": "Tiling: all apps"}, "an icon for what was on before"); assert not shows()
     assert subprocess.run([BIN + "modes"], env=s.env, timeout=10).returncode == 0     # a second one leaves at once
     s.open("AppA", "a1"); s.open("AppB", "b1"); s.focus("a1")
     s.key("Stage Manager"); assert shows() and active(s) == "a1"; time.sleep(.3); shot(s, "message")

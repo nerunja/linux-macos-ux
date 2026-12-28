@@ -18,7 +18,7 @@ def report(_sender, _method, a): say(a[0], json.loads(a[1]), a[2])
 
 def look(owner):
     def got(b, r):
-        p = b.call_finish(r)[0]; assert p["IconPixmap"][0][0] == 22 and p["ToolTip"][2] == p["Title"]
+        p = b.call_finish(r)[0]; assert p["IconPixmap"][0][0] == 22 and p["ToolTip"][2] == p["Title"] and p["Menu"]
         icons[owner] = p["Id"], p["Title"]; say("icons", dict(icons.values()), owner)
     bus.call(owner, "/StatusNotifierItem", "org.freedesktop.DBus.Properties", "GetAll", GLib.Variant("(s)", ("org.kde.StatusNotifierItem",)),
              None, 0, -1, None, got)

@@ -10,8 +10,11 @@ import sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"))
 import lmux  # noqa: E402
 import json  # noqa: E402
-from gi.repository import Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
+import warnings  # noqa: E402
+from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango  # noqa: E402
 import cairo  # noqa: E402
+
+warnings.simplefilter("ignore", DeprecationWarning)  # Gtk.StatusIcon
 
 WATCHER = "org.kde.StatusNotifierWatcher"
 XML = f"""<node><interface name="{lmux.MODES}">
@@ -24,7 +27,7 @@ ITEM = """<node><interface name="org.kde.StatusNotifierItem">
 <property name="Title" type="s" access="read"/><property name="Status" type="s" access="read"/>
 <property name="WindowId" type="i" access="read"/><property name="ItemIsMenu" type="b" access="read"/>
 <property name="IconName" type="s" access="read"/><property name="IconPixmap" type="a(iiay)" access="read"/>
-<property name="ToolTip" type="(sa(iiay)ss)" access="read"/>
+<property name="ToolTip" type="(sa(iiay)ss)" access="read"/><property name="Menu" type="o" access="read"/>
 <method name="Activate"><arg type="i" direction="in"/><arg type="i" direction="in"/></method>
 <method name="SecondaryActivate"><arg type="i" direction="in"/><arg type="i" direction="in"/></method>
 <method name="ContextMenu"><arg type="i" direction="in"/><arg type="i" direction="in"/></method>
@@ -59,8 +62,42 @@ def pixmap(kind, size):
     return size, size, bytes(data)
 
 
+class XIcon:
+    """One icon in the panel, on X11. The older kind of tray icon: where Ubuntu's ayatana-indicator-application runs, Xfce's panel
+    does not hear of newer ones that come after it has started."""
+    def __init__(self, kind, text):
+        self.kind = kind
+        self.icon = Gtk.StatusIcon()
+        self.icon.set_name("lmux-" + kind)
+        self.icon.connect("size-changed", lambda _, size: self.draw(size))
+        self.icon.connect("activate", lambda *_: self.clicked())
+        self.icon.connect("popup-menu", lambda *_: self.clicked())
+        self.draw(22)
+        self.rename(text)
+
+    def draw(self, size):
+        n, _, data = pixmap(self.kind, max(16, size))
+        rgba = bytearray(data)
+        rgba[0::4], rgba[1::4], rgba[2::4], rgba[3::4] = data[1::4], data[2::4], data[3::4], data[0::4]
+        self.icon.set_from_pixbuf(GdkPixbuf.Pixbuf.new_from_bytes(GLib.Bytes.new(bytes(rgba)), GdkPixbuf.Colorspace.RGB, True, 8, n, n, n * 4))
+        return True
+
+    def clicked(self):
+        lmux.start(lmux.BIN + "/quick-settings")
+
+    def rename(self, text):
+        self.icon.set_tooltip_text(text)
+        self.icon.set_title(text)
+
+    def register(self):  # GTK finds the tray by itself
+        pass
+
+    def remove(self):
+        self.icon.set_visible(False)
+
+
 class Icon:
-    """One icon in the panel. It has a connection of its own: closing that is what removes it, whatever the panel."""
+    """One icon in the panel, on Wayland. It has a connection of its own: closing that is what removes it, whatever the panel."""
     def __init__(self, kind, text):
         self.kind, self.text = kind, text
         self.bus = Gio.DBusConnection.new_for_address_sync(
@@ -84,6 +121,7 @@ class Icon:
                 "Title": lambda: GLib.Variant("s", self.text), "Status": lambda: GLib.Variant("s", "Active"),
                 "WindowId": lambda: GLib.Variant("i", 0), "ItemIsMenu": lambda: GLib.Variant("b", False),
                 "IconName": lambda: GLib.Variant("s", ""),
+                "Menu": lambda: GLib.Variant("o", "/NO_DBUSMENU"),  # KDE's way to say none; Ubuntu's tray service ignores icons without it
                 "IconPixmap": lambda: GLib.Variant("a(iiay)", [pixmap(self.kind, n) for n in (22, 44, 88)]),
                 "ToolTip": lambda: GLib.Variant("(sa(iiay)ss)", ("", [], self.text, ""))}[name]()
 
@@ -196,7 +234,7 @@ class Modes:
         if on and kind in self.icons:
             self.icons[kind].rename(words)
         elif on:
-            self.icons[kind] = Icon(kind, words)
+            self.icons[kind] = (Icon if lmux.WAYLAND or os.environ.get("LMUX_TRAY") == "new" else XIcon)(kind, words)  # the tests set it
         elif kind in self.icons:
             self.icons.pop(kind).remove()
         self.bus.emit_signal(None, "/", lmux.MODES, "Changed", GLib.Variant("(ss)", (kind, text)))

@@ -328,7 +328,8 @@ file manager's windows. Nothing needs a new login.
 | `linux-macos-ux help` | The other commands |
 
 To update, install the newer `.deb` and run setup again. Also run it after a step failed, or if rofi gets a new version; it then
-builds the part for sums in the search again. Later runs keep the corners, workspaces and window keys you changed.
+builds the part for sums in the search again. Later runs keep the corners, workspaces and window keys you changed. After an update, log out and in once: KWin keeps
+the old Stage Manager until then.
 
 Snippets, layouts, saved workspaces and other choices are in `~/.config/linux-macos-ux`, not in the package or repository.
 
