@@ -14,7 +14,7 @@ busctl --user call org.kde.kglobalaccel /kglobalaccel org.kde.KGlobalAccel setFo
   { echo "Super+Shift+Z not set: KWin's shortcut service is not running" >&2; taken=1; }
 
 key '<Super>z' "$here/bin/snap" || taken=1
-key '<Super>v' "$here/bin/clipboard" || taken=1
+plasma || key '<Super>v' "$here/bin/clipboard" || taken=1   # Plasma has its own clipboard history on this key
 key '<Shift><Super>v' "$here/bin/snippets" || taken=1
 key '<Super>period' "$here/bin/emoji" || taken=1
 key '<Shift><Super>r' "$here/bin/app-rules" || taken=1
@@ -29,13 +29,23 @@ if ! grep -s '^tiles=' "$cfg/kwinrc" | grep -qvF 'tiles={"layoutDirection":"hori
   busctl --user call org.kde.kglobalaccel /component/kwin org.kde.kglobalaccel.Component invokeShortcut s "lmux Side Zones" >/dev/null || taken=1
 fi
 
+if plasma; then
+  for n in 1 2 3 4; do "$here/lib/plasma.py" kwin "<Super>$n" "Switch to Desktop $n" || taken=1; done
+  # Quick Look in the right-click menu of Dolphin; Space only works in Thunar
+  menus="${XDG_DATA_HOME:-$HOME/.local/share}/kio/servicemenus"; mkdir -p "$menus"
+  printf '[Desktop Entry]\nType=Service\nMimeType=all/all;\nActions=look;\nX-KDE-Priority=TopLevel\n\n[Desktop Action look]\nName=Quick Look\nIcon=view-preview\nExec=%s %%F\n' \
+    "$here/bin/quick-look" > "$menus/lmux-quick-look.desktop"
+  chmod +x "$menus/lmux-quick-look.desktop"
+fi
+
 mkdir -p "$cfg/autostart"
 printf '[Desktop Entry]\nType=Application\nName=Clipboard history\nExec=%s --watch\nOnlyShowIn=XFCE;\n' "$here/bin/clipboard" \
   > "$cfg/autostart/lmux-clipboard.desktop"
-setsid -f "$here/bin/clipboard" --watch >/dev/null 2>&1 </dev/null   # does nothing if it already runs
+plasma || setsid -f "$here/bin/clipboard" --watch >/dev/null 2>&1 </dev/null   # does nothing if it already runs
 
 # Space in the file manager. Thunar rewrites its key file when it closes, so it must not be running.
-if pgrep -u "$UID" -x -i thunar >/dev/null && ! grep -qs 'uca-action-lmux-quick-look" "space"' "$cfg/Thunar/accels.scm"; then
+if ! command -v thunar >/dev/null; then :
+elif pgrep -u "$UID" -x -i thunar >/dev/null && ! grep -qs 'uca-action-lmux-quick-look" "space"' "$cfg/Thunar/accels.scm"; then
   echo "Quick Look not added to Thunar: close its windows, run 'thunar -q', then run this again." >&2; taken=1
 else
   /usr/bin/python3 - "$cfg/Thunar" "$here/bin/quick-look" <<'P'

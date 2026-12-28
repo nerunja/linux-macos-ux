@@ -86,6 +86,13 @@ def answers():
 def apps():
     """Show apps and windows. Returns the view to go on to, if any."""
     before, was = read(), stamp()
+    # On Wayland rofi cannot see KWin's windows, so this file hands them to it.
+    wayland = os.environ.get("XDG_SESSION_TYPE") == "wayland"
+    window = f"window:{Path(__file__).resolve()} --windows" if wayland else "window"
+    extra = answers()
+    if not extra and wayland:
+        extra = ["-combi-modes", "drun,window"]
+    extra = [x.replace(",window", "," + window) for x in extra]
     with tempfile.TemporaryDirectory(prefix="spotlight-") as tmp:
         # rofi cannot end on other keys here, so each one leaves a file for us to act on. Tab moves to an empty second
         # mode, which runs a command. The gear and Alt+S use rofi's screenshot key, the only other one that leaves a trace.
@@ -93,7 +100,7 @@ def apps():
                               "-theme-str", "inputbar { children: [ entry, textbox-hint, icon-settings ]; }",
                               "-theme-str", 'icon-settings { action: "kb-screenshot"; }', "-theme-str", GEAR_ICON,
                               "-kb-element-next", "", "-kb-mode-next", "Tab", "-on-mode-changed", f"touch {tmp}/files",
-                              "-kb-screenshot", "Alt+s", *answers()],
+                              "-kb-screenshot", "Alt+s", *extra],
                              env={**os.environ, "ROFI_PNG_OUTPUT": tmp + "/settings",
                                   "LMUX_ANSWER": str(Path(__file__).resolve().parent.parent / "lib/answer.py")})
         while p.poll() is None:
@@ -109,6 +116,27 @@ def apps():
             order = ([app] + [a for a in before if a != app])[:KEEP]
             replace(APPS, "".join(f"{len(order) - 1 - i} {a}\n" for i, a in enumerate(order)))
     return None
+
+
+def windows(chosen):
+    """rofi runs this twice: for the list of open windows, and when one is chosen."""
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"))
+    import lmux
+    s, icons = lmux.screen(), {}
+    if chosen:
+        for w in s.get_windows():
+            if w.get_xid() == os.environ.get("ROFI_INFO"):
+                lmux.show(w)
+        return
+    for w in reversed(s.get_windows_stacked()):
+        if lmux.normal(w):
+            c = w.get_class_group_name()
+            if c not in icons:
+                info = lmux.app_for(lmux.classes(w))
+                icon = info and info.get_icon()
+                icons[c] = icon.to_string() if icon else "application-x-executable", info.get_name() if info else c
+            title = re.sub(r"\s+", " ", w.get_name())
+            print(f"{title}\0icon\x1f{icons[c][0]}\x1finfo\x1f{w.get_xid()}\x1fmeta\x1f{icons[c][1]}")
 
 
 # --- files ---
@@ -221,9 +249,7 @@ def files(typed=""):
 
 # --- settings ---
 
-DOCK = "net.launchpad.plank.dock.settings:/net/launchpad/plank/docks/dock1/"
-HIDE = {"none": ("never", "off"), "intelligent": ("when the current app needs the space", "app"),
-        "window-dodge": ("when any window needs the space", "smart"), "auto": ("always", "on")}
+HIDE = {"off": "never", "app": "when the current app needs the space", "smart": "when any window needs the space", "on": "always"}
 SIDES = {"bottom": "left center right", "top": "left center right", "left": "top center bottom", "right": "top center bottom"}
 
 
@@ -232,7 +258,6 @@ def settings():
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"))
     import lmux
     command = lambda *a: lmux.run(f"{lmux.BIN}/{a[0]}", *a[1:], timeout=30)
-    get = lambda key: lmux.run("gsettings", "get", DOCK, key).strip("'")
     at = 0
 
     def choose(title, options, now):  # options: (text, value)
@@ -240,20 +265,18 @@ def settings():
         return options[got[0]][1] if got else None
 
     def hide():
-        value = choose("Hide the dock", [(t[0].upper() + t[1:], v) for t, v in HIDE.values()], HIDE.get(get("hide-mode"), ("", ""))[1])
+        value = choose("Hide the dock", [(t[0].upper() + t[1:], v) for v, t in HIDE.items() if v != "app" or not lmux.WAYLAND], command("dock", "autohide"))
         if value:
             command("dock", "autohide", value)
 
     def place():
         value = choose("Dock position", [(side.capitalize() + ("" if a == "center" else f", {a} end"), (side, a))
-                                         for side, ends in SIDES.items() for a in ("center", *(e for e in ends.split() if e != "center"))], where())
+                                         for side, ends in SIDES.items() for a in ("center", *(e for e in ends.split() if e != "center" and not lmux.WAYLAND))], where())
         if value:
             command("dock", "place", *value)
 
     def where():
-        side = get("position")
-        ends = SIDES.get(side, SIDES["bottom"]).split()
-        return side, ends[{"start": 0, "end": 2}.get(get("alignment"), 1)]
+        return tuple((command("dock", "place") or "bottom center").split())
 
     def colours():
         auto = command("mac-look", "auto", "status")
@@ -274,14 +297,14 @@ def settings():
 
     while True:
         rows = []  # text, icon, what it does, whether to come back here
-        if lmux.GLib.find_program_in_path("plank"):
+        if lmux.GLib.find_program_in_path("crystal-dock" if lmux.WAYLAND else "plank"):
             on = command("dock", "status") == "on"
             rows.append((f"Dock: {'on' if on else 'off'}", "user-desktop", lambda: command("dock", "toggle"), True))
             if on:
                 side, end = where()
                 rows += [(f"Dock position: {side}" + ("" if end == "center" else f", {end} end"), "user-desktop", place, True),
-                         (f"Dock hides: {HIDE.get(get('hide-mode'), ('sometimes',))[0]}", "user-desktop", hide, True),
-                         ("Dock: icon size, zoom and more", "user-desktop", lambda: lmux.start("plank", "--preferences"), False)]
+                         (f"Dock hides: {HIDE.get(command('dock', 'autohide'), 'sometimes')}", "user-desktop", hide, True),
+                         ("Dock: icon size, zoom and more", "user-desktop", lambda: lmux.start(lmux.BIN + "/dock", "settings") if lmux.WAYLAND else lmux.start("plank", "--preferences"), False)]
         look = command("mac-look", "status")
         rows.append((f"Mac look: {look}", "preferences-desktop-theme", lambda: command("mac-look", "toggle"), True))
         if look == "on":
@@ -305,6 +328,10 @@ def settings():
 
 
 def main():
+    if "--windows" in sys.argv[1:]:
+        windows(sys.argv[sys.argv.index("--windows") + 1:])
+        sys.stdout.flush()
+        return 0
     show = files if "--files" in sys.argv[1:] else settings if "--settings" in sys.argv[1:] else apps
     while show:
         show = show()

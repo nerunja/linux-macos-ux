@@ -31,6 +31,9 @@ COLOURS = {"Red": (.93, .2, .2), "Yellow": (1, .8, 0), "Blue": (.04, .52, 1), "B
 
 
 def shot():
+    if lmux.WAYLAND:
+        import portal
+        return portal.screenshot()
     root = Gdk.get_default_root_window()
     return Gdk.pixbuf_get_from_window(root, 0, 0, root.get_width(), root.get_height())
 
@@ -42,7 +45,8 @@ def new_file(folder, kind, ext):
 
 
 def to_clipboard(pixbuf):
-    p = subprocess.Popen(["xclip", "-selection", "clipboard", "-t", "image/png"], stdin=subprocess.PIPE,
+    tool = ["wl-copy", "--type", "image/png"] if lmux.WAYLAND else ["xclip", "-selection", "clipboard", "-t", "image/png"]
+    p = subprocess.Popen(tool, stdin=subprocess.PIPE,
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     p.communicate(pixbuf.save_to_bufferv("png", ["compression"], ["1"])[1])
 
@@ -105,8 +109,12 @@ def count_down(n):
     w.add(box)
     display = w.get_display()
     area = (display.get_primary_monitor() or display.get_monitor(0)).get_workarea()
-    w.connect("size-allocate", lambda _, a: w.move(area.x + area.width - a.width - 24, area.y + area.height - a.height - 24))
-    w.connect("realize", lambda _: w.get_window().set_pass_through(True))
+    if lmux.layer(w, keyboard=False, right=24, bottom=24):
+        import cairo
+        w.connect("map", lambda _: w.get_window().input_shape_combine_region(cairo.Region(), 0, 0))
+    else:
+        w.connect("size-allocate", lambda _, a: w.move(area.x + area.width - a.width - 24, area.y + area.height - a.height - 24))
+        w.connect("realize", lambda _: w.get_window().set_pass_through(True))
     end = time.monotonic() + n
 
     def tick():
@@ -132,18 +140,25 @@ class Select(Gtk.Window):
     """The whole screen, frozen and darkened. Drag a box; Esc cancels."""
 
     def __init__(self, picture):
-        super().__init__(type=Gtk.WindowType.POPUP)
+        super().__init__(type=Gtk.WindowType.TOPLEVEL if lmux.WAYLAND else Gtk.WindowType.POPUP)
         self.picture, self.a, self.b, self.result = picture, None, None, None
-        self.move(0, 0)
-        self.set_default_size(picture.get_width(), picture.get_height())
+        if not lmux.layer(self, whole=True):
+            self.move(0, 0)
+            self.set_default_size(picture.get_width(), picture.get_height())
         self.set_app_paintable(True)
         self.add_events(Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.BUTTON_RELEASE_MASK | Gdk.EventMask.POINTER_MOTION_MASK
                         | Gdk.EventMask.KEY_PRESS_MASK)
-        self.connect("draw", self.paint)
-        self.connect("button-press-event", self.down)
-        self.connect("motion-notify-event", self.drag)
-        self.connect("button-release-event", self.up)
+        self.connect("draw", lambda _, cr: (cr.scale(1 / self.ratio(), 1 / self.ratio()), self.paint(_, cr)) and False)
+        for name, do in ("button-press", self.down), ("motion-notify", self.drag), ("button-release", self.up):
+            self.connect(name + "-event", lambda _, e, do=do: do(_, e.button if hasattr(e, "button") else 0, e.x * self.ratio(), e.y * self.ratio()))
         self.connect("key-press-event", lambda _, e: e.keyval == Gdk.KEY_Escape and Gtk.main_quit())
+
+    def ratio(self):
+        """The picture's points for each of the window's; on Wayland a scaled screen has more."""
+        return self.picture.get_width() / max(1, self.get_allocated_width()) if lmux.WAYLAND else 1
+
+    def redraw(self, *area):
+        self.queue_draw() if lmux.WAYLAND else self.queue_draw_area(*area)
 
     def box(self):
         (ax, ay), (bx, by) = self.a, self.b
@@ -166,21 +181,21 @@ class Select(Gtk.Window):
             cr.set_line_width(2)
             cr.stroke()
 
-    def down(self, _, e):
-        if e.button != 1:
+    def down(self, _, button, x, y):
+        if button != 1:
             Gtk.main_quit()
-        self.a = self.b = (e.x, e.y)
+        self.a = self.b = (x, y)
 
-    def drag(self, _, e):
+    def drag(self, _, button, x, y):
         if self.a:
             old = self.box()
-            self.b = (e.x, e.y)
+            self.b = (x, y)
             for x, y, w, h in old, self.box():
-                self.queue_draw_area(x - 4, y - 4, w + 8, h + 8)
+                self.redraw(x - 4, y - 4, w + 8, h + 8)
 
-    def up(self, _, e):
+    def up(self, _, button, x, y):
         if self.a:
-            self.b = (e.x, e.y)
+            self.b = (x, y)
             if self.box()[2] > 4 and self.box()[3] > 4:
                 self.result = self.box()
             Gtk.main_quit()
@@ -190,18 +205,18 @@ class Colour(Select):
     """The whole screen, frozen, with a lens at the pointer. A click takes the colour under it."""
     ZOOM, ACROSS = 14, 11  # size of a magnified point; points in the lens, an odd number
 
-    def drag(self, _, e):
-        for p in (self.a, (e.x, e.y)):
+    def drag(self, _, button, x, y):
+        for p in (self.a, (x, y)):
             if p:
-                self.queue_draw_area(int(p[0]) - 220, int(p[1]) - 260, 440, 520)
-        self.a = e.x, e.y
+                self.redraw(int(p[0]) - 220, int(p[1]) - 260, 440, 520)
+        self.a = x, y
 
     def up(self, *_):
         pass
 
-    def down(self, _, e):
-        if e.button == 1:
-            self.result = self.colour(int(e.x), int(e.y))
+    def down(self, _, button, x, y):
+        if button == 1:
+            self.result = self.colour(int(x), int(y))
         Gtk.main_quit()
 
     def colour(self, x, y):
@@ -257,6 +272,8 @@ def take(w, close_menus, cursor=None):
 
 
 def close_menus():
+    if lmux.WAYLAND:
+        return  # a menu cannot keep the keyboard from other windows there
     w = Gtk.Window(type=Gtk.WindowType.POPUP)
     w.move(-10, -10)
     w.set_default_size(1, 1)
@@ -269,6 +286,13 @@ def close_menus():
 
 def select(picture, delayed=False, kind=Select):
     w = kind(picture)
+    if lmux.WAYLAND:  # this window has all input by itself
+        w.connect("realize", lambda _: w.get_window().set_cursor(Gdk.Cursor.new_from_name(w.get_display(), "crosshair")))
+        w.show_all()
+        Gtk.main()
+        w.destroy()
+        Gdk.Display.get_default().sync()
+        return w.result
     w.show_all()
     seat = take(w, delayed, Gdk.Cursor.new_from_name(w.get_display(), "crosshair"))
     if not seat:
@@ -463,7 +487,7 @@ def text(part):
     found = p.stdout.decode("utf-8", "replace").strip()
     if not found:
         return lmux.notify("No text found", "Try a slightly larger area.")
-    subprocess.run(["xclip", "-selection", "clipboard"], input=found.encode(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    lmux.copy_text(found)
     lmux.notify("Text copied", found[:200], "edit-copy")
 
 
@@ -474,14 +498,30 @@ def recording():
     try:
         pid, name = open(STATE, encoding="utf-8").read().split("\n", 1)
         with open(f"/proc/{pid}/comm", encoding="utf-8") as f:
-            if f.read().strip() == "ffmpeg":
+            if f.read().strip() in ("ffmpeg", "capture"):  # the second on Wayland
                 return int(pid), name
     except (OSError, ValueError):
         pass
     return None
 
 
+def film(box):
+    """Record on Wayland until told to stop. This runs on its own, as the permission ends with the program that asked."""
+    import portal
+    name = new_file(GLib.UserDirectory.DIRECTORY_VIDEOS, "Recording", "webm")
+
+    def started():
+        with open(STATE, "w", encoding="utf-8") as f:
+            f.write(f"{os.getpid()}\n{name}")
+        lmux.notify("Recording", "Press Super+Print to stop.", "media-record")
+    bad = portal.record(box, name, lmux.CONFIG + "/record-token", started)
+    if bad:
+        lmux.notify("Recording did not start", bad, "dialog-error")
+
+
 def record(box):
+    if lmux.WAYLAND:
+        return lmux.start(os.path.realpath(__file__), "--film", *map(str, box))
     x, y, w, h = box
     name = new_file(GLib.UserDirectory.DIRECTORY_VIDEOS, "Recording", "mp4")
     p = lmux.start("ffmpeg", "-nostdin", "-f", "x11grab", "-framerate", "30", "-video_size", f"{w // 2 * 2}x{h // 2 * 2}",
@@ -510,6 +550,8 @@ def stop():
 
 
 def main(args):
+    if args[:1] == ["--film"]:
+        return film([int(a) for a in args[1:]] or None)
     wait = 0
     if "--delay" in args:
         i = args.index("--delay")
@@ -559,7 +601,11 @@ def main(args):
         lock = lmux.only_one("capture")
         if not lock:
             return
+        if what == "record screen" and lmux.WAYLAND:
+            return lmux.start(os.path.realpath(__file__), "--film") if not wait or count_down(wait) else None
         picture = shot()
+        if not picture:
+            return lmux.notify("No picture was taken", "The desktop did not allow it. Try again and choose Allow.", "dialog-warning")
         if "screen" in what:
             box = (0, 0, picture.get_width(), picture.get_height())
             if wait and not filming:

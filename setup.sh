@@ -4,7 +4,7 @@
 #   ./setup.sh --yes      asks nothing (sudo may still want your password); leaves out the dock and Mac look
 #   ./setup.sh --dock --mac-look      turn these on without asking; --mac-look=dark for the dark one
 #   ./setup.sh --check    only say what is missing; changes nothing
-# Run it in a terminal on the Xubuntu desktop, as yourself. Settings you changed after an earlier run are kept.
+# Run it in a terminal on the desktop, as yourself: Xubuntu, or KDE Plasma on Wayland. With both, run it once in each. Settings you changed after an earlier run are kept.
 set -uo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 cfg="${XDG_CONFIG_HOME:-$HOME/.config}"
@@ -17,7 +17,7 @@ for a in "$@"; do
     --dock) dock=1 ;;
     --mac-look|--mac-look=light) look=light ;;
     --mac-look=dark) look=dark ;;
-    -h|--help) sed -n '2,7s/^# \{0,1\}//p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,8s/^# \{0,1\}//p' "$0"; exit 0 ;;
     *) echo "Unknown option: $a (see --help)" >&2; exit 2 ;;
   esac
 done
@@ -35,6 +35,15 @@ packages=(
   gir1.2-gtksource-4 gir1.2-gstreamer-1.0 gstreamer1.0-gtk3 gstreamer1.0-plugins-base gstreamer1.0-plugins-good
   gstreamer1.0-libav poppler-utils unzip ffmpeg tesseract-ocr tesseract-ocr-eng
 )
+# On Plasma, KWin and its settings are part of the desktop.
+plasma_packages=(
+  kwin-style-aurorae libkf6config-bin rofi wl-clipboard python3-gi python3-gi-cairo gir1.2-gtk-3.0 gir1.2-gtklayershell-0.1 libnotify-bin
+  libglib2.0-bin fonts-noto-color-emoji xdg-utils procps wireplumber
+  gir1.2-gtksource-4 gir1.2-gstreamer-1.0 gstreamer1.0-gtk3 gstreamer1.0-plugins-base gstreamer1.0-plugins-good
+  gstreamer1.0-libav gstreamer1.0-pipewire poppler-utils unzip tesseract-ocr tesseract-ocr-eng
+)
+. "$here/scripts/key.sh"
+! plasma || packages=("${plasma_packages[@]}")
 # To build the answers row in the search. The .deb brings it ready-made for one version of rofi.
 building=(gcc libc6-dev pkgconf libglib2.0-dev libcairo2-dev)
 built() { [ "$(cat "$here/answers/built/built-for" 2>/dev/null)" = "$(stat -Lc '%s %Y' "$(command -v rofi)" 2>/dev/null)" ]; }
@@ -52,18 +61,23 @@ ask() { local a; [ "$yes" = 0 ] || return 1; read -r -p "$1 [y/N] " a && [[ "$a"
 missing() { local p; for p in "$@"; do [ "$(dpkg-query -W -f '${db:Status-Status}' "$p" 2>/dev/null)" = installed ] || echo "$p"; done; }
 kwin_runs() { busctl --user status org.kde.KWin >/dev/null 2>&1; }
 login_command() { xfconf-query -c xfce4-session -p /sessions/Failsafe/Client0_Command 2>/dev/null | tail -n +3; }
-at_login() { login_command | grep -qF "$1/bin/start-wm"; }
+set_up="$cfg/linux-macos-ux/plasma"   # on Plasma nothing changes at login, so this says that an earlier run got to the end
+at_login() { if plasma; then [ -e "$set_up" ]; else login_command | grep -qF "$1/bin/start-wm"; fi; }
 
 [ "$(id -u)" != 0 ] || die "Run this as yourself, not with sudo. It asks for your password when it installs packages."
-command -v apt-get >/dev/null || die "This needs Xubuntu (apt was not found)."
-[ -n "${DISPLAY:-}" ] && [ "${XDG_SESSION_TYPE:-x11}" != wayland ] || die "Run this in a terminal on the desktop, in an X11 session."
-[[ "${XDG_CURRENT_DESKTOP:-}" = *XFCE* ]] || die "This desktop is not Xfce."
+command -v apt-get >/dev/null || die "This needs Ubuntu (apt was not found)."
+if ! plasma; then
+  [ "${XDG_SESSION_TYPE:-x11}" != wayland ] || die "On Wayland this works in KDE Plasma only. On Xfce, log in to the X11 session."
+  [ -n "${DISPLAY:-}" ] || die "Run this in a terminal on the desktop."
+  [[ "${XDG_CURRENT_DESKTOP:-}" = *XFCE* ]] || die "This desktop is neither Xfce nor KDE Plasma on Wayland."
+fi
 
 mapfile -t need < <(missing "${packages[@]}")
 if [ "$check" = 1 ]; then
   if [ "${#need[@]}" -gt 0 ]; then echo "Packages to install: ${need[*]}"; else echo "Packages: all installed"; fi
   if kwin_runs; then echo "KWin: running"; else echo "KWin: not running"; fi
-  if at_login "$here"; then echo "Login: starts KWin from $here"; else echo "Login: $(login_command | head -1), so setup has not finished here"; fi
+  if plasma; then if at_login "$here"; then echo "Setup: finished"; else echo "Setup: not finished here"; fi
+  elif at_login "$here"; then echo "Login: starts KWin from $here"; else echo "Login: $(login_command | head -1), so setup has not finished here"; fi
   exit 0
 fi
 
@@ -71,7 +85,7 @@ if [ "$yes" = 0 ]; then
   [ "$dock" != ask ] || ! ask "Use a macOS-style dock?" || dock=1
   [ "$look" != ask ] || ! ask "Use the macOS look (downloads the WhiteSur theme from GitHub)?" || look=light
 fi
-[ "$dock" != 1 ] || packages+=(plank)
+if [ "$dock" = 1 ]; then if plasma; then packages+=(crystal-dock); else packages+=(plank); fi; fi
 [ "$look" = ask ] || packages+=(git xz-utils)
 mapfile -t need < <(missing "${packages[@]}")
 
@@ -93,7 +107,10 @@ if [ "$first" = 1 ]; then
   "$here/scripts/backup.sh" || die "The settings could not be saved, so nothing was changed."
 fi
 
-if ! kwin_runs; then
+if plasma; then
+  kwin_runs || die "KWin does not answer. Log in to Plasma again, then run $again again."
+  [ "$first" = 0 ] || step "Corners and workspaces" "$here/scripts/configure-kwin.sh"
+elif ! kwin_runs; then
   say "Starting KWin"
   if [ "$yes" = 0 ] && [ "$first" = 1 ]; then
     "$here/scripts/trial-kwin.sh" || die "KWin was not started."
@@ -106,22 +123,22 @@ if ! kwin_runs; then
   sleep 2
 fi
 mkdir -p "$cfg/linux-macos-ux"
-echo kwin > "$cfg/linux-macos-ux/wm"
+plasma || echo kwin > "$cfg/linux-macos-ux/wm"
 
 say "Window features"
-[ "$first" = 0 ] || step "Window keys" "$here/scripts/configure-shortcuts.sh"
+[ "$first" = 0 ] || plasma || step "Window keys" "$here/scripts/configure-shortcuts.sh"
 for s in tiling desk stage snapbar; do step "$s" "$here/$s/install.sh"; done
 
 say "Search, keys and tools"
 step "Search" "$here/scripts/setup-search.sh"
 built || step "Sums in the search" "$here/answers/install.sh"
 . "$here/scripts/thunar.sh"
-if ! grep -qs 'uca-action-lmux-quick-look" "space"' "$cfg/Thunar/accels.scm"; then
+if command -v thunar >/dev/null && ! grep -qs 'uca-action-lmux-quick-look" "space"' "$cfg/Thunar/accels.scm"; then
   if [ "$yes" = 0 ] && thunar_runs && thunar_windows; then read -r -p "Close the file manager's windows, then press Enter. " _; fi
   thunar_stop || true
 fi
 step "Keys and tools" "$here/scripts/setup-extras.sh"
-thunar_start
+! command -v thunar >/dev/null || thunar_start
 
 if [ "$dock" = 1 ]; then say "Dock"; step "The dock" "$here/bin/dock" on; fi
 if [ "$look" != ask ]; then
@@ -134,6 +151,7 @@ if [ -e "$cfg/linux-macos-ux/look-auto" ]; then   # its timer names this folder
   read -r day night < "$cfg/linux-macos-ux/look-auto"; step "Automatic colours" "$here/bin/mac-look" auto on "$day" "$night"
 fi
 
+if plasma; then : > "$set_up"; else
 say "At login"
 now="$(login_command | tr '\n' ' ')"
 case "$now" in
@@ -146,6 +164,7 @@ case "$now" in
 esac
 if [ "$(xfconf-query -c xfce4-session -p /general/SaveOnExit 2>/dev/null)" = true ]; then
   notes+=("Xfce saves your session at logout, which can bring xfwm4 back. Turn off 'Automatically save session on logout' in Session and Startup")
+fi
 fi
 if [ "${#notes[@]}" -gt 0 ]; then
   echo "Done, except for:"

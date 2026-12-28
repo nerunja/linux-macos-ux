@@ -11,7 +11,7 @@ files=()
 for c in xfce4-session xfce4-panel xfwm4 xsettings xfce4-keyboard-shortcuts; do
   files+=("xfce4/xfconf/xfce-perchannel-xml/$c.xml")
 done
-files+=(xfce4/panel kwinrc kglobalshortcutsrc)
+files+=(xfce4/panel kwinrc kglobalshortcutsrc kdeglobals plasmanotifyrc plasma-org.kde.plasma.desktop-appletsrc)
 : > "$dest/ABSENT"     # paths that did not exist, so rollback knows we created them
 for f in "${files[@]}"; do
   if [ -e "$cfg/$f" ]; then

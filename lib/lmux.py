@@ -70,6 +70,8 @@ def stop_other(name):
 
 def menu(rows, hint, prompt, keys=(), lines=10, width=760, selected=0, custom=False, more=()):
     """rows: (text, icon). keys: extra keys. Returns (row number or typed text, key number); key 0 is Enter; None if closed."""
+    if WAYLAND:  # see paste()
+        hint = re.sub(r"Enter: (insert|paste)  ·  Alt\+Enter: copy", "Enter: copy", hint)
     cmd = ["rofi", "-dmenu", "-i", "-format", "f" if custom else "i", "-show-icons", "-matching", "normal", "-no-sort",
            "-theme", CONFIG + "/spotlight.rasi", "-selected-row", str(selected), "-theme-str",
            # one property per line: rofi misreads lines with two quoted values
@@ -230,9 +232,9 @@ def kwin_action(name):
 
 # --- GTK look ---
 
-def layer(w, keyboard=True, **edges):
+def layer(w, keyboard=True, whole=False, **edges):
     """On Wayland a window cannot place itself; this puts it over the others, at a distance from the edges given (top, left,
-    right, bottom) or else in the middle. Returns False on X11. The first call must come before the window is shown."""
+    right, bottom) or else in the middle; whole fills the screen in use. Returns False on X11. The first call must come before the window is shown."""
     if not WAYLAND:
         return False
     gi.require_version("GtkLayerShell", "0.1")
@@ -241,7 +243,10 @@ def layer(w, keyboard=True, **edges):
         L.init_for_window(w)
         L.set_namespace(w, "lmux")
         L.set_layer(w, L.Layer.OVERLAY)
-        L.set_keyboard_mode(w, L.KeyboardMode.ON_DEMAND if keyboard else L.KeyboardMode.NONE)
+        L.set_keyboard_mode(w, L.KeyboardMode.EXCLUSIVE if whole else L.KeyboardMode.ON_DEMAND if keyboard else L.KeyboardMode.NONE)
+    if whole:
+        L.set_exclusive_zone(w, -1)  # over panels too
+        edges = dict.fromkeys(("top", "left", "right", "bottom"), 0)
     for name, distance in edges.items():
         edge = getattr(L.Edge, name.upper())
         L.set_anchor(w, edge, True)

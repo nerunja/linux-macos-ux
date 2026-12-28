@@ -4,6 +4,7 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 state="${XDG_CONFIG_HOME:-$HOME/.config}/linux-macos-ux/wm"
 log="${XDG_STATE_HOME:-$HOME/.local/state}/linux-macos-ux"
+[ "${XDG_SESSION_TYPE:-x11}" != wayland ] || { echo "This is for Xfce on X11; on Wayland the window manager is part of the session" >&2; exit 1; }
 case "${1:-}" in
   kwin) command -v kwin_x11 >/dev/null || { echo "kwin_x11 is not installed" >&2; exit 1; } ;;
   xfwm4) ;;

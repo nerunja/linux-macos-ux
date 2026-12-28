@@ -34,8 +34,11 @@ function space(desktop) {
     return spaces[id];
 }
 
+// The strip of Stage Manager and the bar of snapbar/, which on Wayland look like windows of an app without a name.
+function ours(w) { return !w.managed || (!appOf(w) && /^lmux-(stage|snapbar)$/.test(String(w.caption))); }
+
 function tileable(w) {
-    return w && w.managed && !w.deleted && w.normalWindow && !w.transient && !w.modal && !w.specialWindow &&
+    return w && !ours(w) && !w.deleted && w.normalWindow && !w.transient && !w.modal && !w.specialWindow &&
         !w.skipTaskbar && !w.onAllDesktops && (w.fullScreen || (w.moveable && w.resizeable)) && // fullscreen windows report neither
        
         neverTile.indexOf(appOf(w)) < 0;
@@ -68,7 +71,7 @@ function freeArea(screen, desktop) {
         strips[id] = { left: 0, right: 0, top: 0, bottom: 0 };
         workspace.windowList().forEach(function (w) {
             var g = w.frameGeometry;
-            if (w.managed || w.hidden || String(w.resourceClass).toLowerCase().indexOf("kwin") !== 0) return;
+            if (!ours(w) || w.hidden || String(w.caption) === "lmux-snapbar" || (appOf(w) && appOf(w).indexOf("kwin") !== 0)) return;
             if (g.y === a.y && g.height === a.height && g.width <= a.width / 3) {
                 if (g.x === a.x) strips[id].left = g.width;
                 else if (g.x + g.width === a.x + a.width) strips[id].right = g.width;
@@ -246,7 +249,7 @@ function snapState(screen) {
     var staged = s.left + s.right + s.top + s.bottom > 0; // bringing back another app would end the stage
     try { zones = zonesOf(workspace.tilingForScreen(screen.name).rootTile, []); } catch (e) { print("lmux-tiling: no zones: " + e); }
     var windows = workspace.stackingOrder.slice().reverse().filter(function (w) {
-        return w.managed && w.normalWindow && !w.skipTaskbar && onDesktop(w, desktop) &&
+        return !ours(w) && w.normalWindow && !w.skipTaskbar && onDesktop(w, desktop) &&
             (w.fullScreen || (w.moveable && w.resizeable)) && !(staged && w.minimized);
     });
     return { area: area, gap: gap, zones: zones, layouts: layoutsFor(area), windows: windows.map(function (w) {

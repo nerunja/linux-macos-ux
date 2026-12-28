@@ -5,6 +5,9 @@ here="$(cd "$(dirname "$0")/.." && pwd)"
 dir="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
 exclude="${XDG_CONFIG_HOME:-$HOME/.config}/linux-macos-ux/search-exclude"
 mkdir -p "$dir"
+. "$here/scripts/key.sh"
+x=_x11 dock="plank --preferences"
+if plasma; then x="" dock="$here/bin/dock settings"; fi
 entry() { # id, name, command, icon, program that must exist
   printf '[Desktop Entry]\nType=Application\nName=%s\nExec=%s\nIcon=%s\nTryExec=%s\nCategories=Settings;\n' \
     "$2" "$3" "$4" "${5:-${3%% *}}" > "$dir/lmux-$1.desktop"
@@ -24,12 +27,12 @@ entry snap "Snap layouts" "$here/bin/snap" preferences-system-windows
 entry zones "Zones: edit the layout" "busctl --user call org.kde.kglobalaccel /component/kwin org.kde.kglobalaccel.Component invokeShortcut s \"Edit Tiles\"" preferences-system-windows busctl
 entry side-zones "Zones: halves and quarters" "busctl --user call org.kde.kglobalaccel /component/kwin org.kde.kglobalaccel.Component invokeShortcut s \"lmux Side Zones\"" preferences-system-windows busctl
 
-entry set-tiling "Settings: Tiling and Stage Manager" "systemsettings kcm_kwin_scripts_x11" preferences-system-windows
-entry set-corners "Settings: Hot corners" "systemsettings kcm_kwinscreenedges_x11" preferences-desktop-display
-entry set-workspaces "Settings: Workspaces" "systemsettings kcm_kwin_virtualdesktops_x11" preferences-desktop-workspaces
-entry set-effects "Settings: Window effects" "systemsettings kcm_kwin_effects_x11" preferences-desktop-effects
-entry set-rules "Settings: Window rules" "systemsettings kcm_kwinrules_x11" preferences-system-windows-actions
-entry set-dock "Settings: Dock" "plank --preferences" preferences-desktop
+entry set-tiling "Settings: Tiling and Stage Manager" "systemsettings kcm_kwin_scripts$x" preferences-system-windows
+entry set-corners "Settings: Hot corners" "systemsettings kcm_kwinscreenedges$x" preferences-desktop-display
+entry set-workspaces "Settings: Workspaces" "systemsettings kcm_kwin_virtualdesktops$x" preferences-desktop-workspaces
+entry set-effects "Settings: Window effects" "systemsettings kcm_kwin_effects$x" preferences-desktop-effects
+entry set-rules "Settings: Window rules" "systemsettings kcm_kwinrules$x" preferences-system-windows-actions
+entry set-dock "Settings: Dock" "$dock" preferences-desktop
 entry set-search "Settings: Folders left out of file search" "xdg-open $exclude" system-search
 entry shortcuts "Keyboard shortcuts" "$here/bin/shortcuts" preferences-desktop-keyboard-shortcuts
 echo "Press Super+Space and type: settings, dock, mac look or shortcuts."

@@ -3,7 +3,9 @@
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 "$here/build.sh" "${XDG_DATA_HOME:-$HOME/.local/share}/kwin/scripts/lmux-desk"
-running() { busctl --user status org.kde.KWin >/dev/null 2>&1; }
+. "$here/../scripts/key.sh"
+# on X11 the shortcut service has to start again to see the entry
+running() { ! plasma && busctl --user status org.kde.KWin >/dev/null 2>&1; }
 if running; then
   busctl --user call org.kde.KWin /Scripting org.kde.kwin.Scripting unloadScript s lmux-desk >/dev/null
   systemctl --user stop plasma-kglobalaccel.service

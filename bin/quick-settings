@@ -1,5 +1,6 @@
 #!/usr/bin/python3
 """Sound, network, night light, desktop switches and power in one small window. Esc closes it."""
+import glob
 import os
 import re
 import sys
@@ -40,7 +41,10 @@ def brightness():
     base = "/sys/class/backlight"
     try:
         device = sorted(os.listdir(base))[0]
-        if not re.search(r"^eDP\S* connected.* \d+x\d+\+", run("xrandr"), re.M):
+        if lmux.WAYLAND:
+            if not any(open(p).read().strip() == "enabled" for p in glob.glob("/sys/class/drm/*eDP*/enabled")):
+                return None
+        elif not re.search(r"^eDP\S* connected.* \d+x\d+\+", run("xrandr"), re.M):
             return None
         read = lambda n: int(open(f"{base}/{device}/{n}").read())
         return device, read("brightness") / read("max_brightness"), read("max_brightness")
@@ -51,10 +55,6 @@ def brightness():
 def set_brightness(device, value, most):
     run("busctl", "call", "org.freedesktop.login1", "/org/freedesktop/login1/session/auto", "org.freedesktop.login1.Session",
         "SetBrightness", "ssu", "backlight", device, str(max(1, round(value * most))))
-
-
-def xf(channel, prop):
-    return run("xfconf-query", "-c", channel, "-p", prop)
 
 
 def night():
@@ -81,6 +81,8 @@ def own(name):
 
 
 def stage_on():
+    if lmux.WAYLAND:
+        return lmux.screen().staged()
     return "IsViewable" in run("xwininfo", "-name", "lmux-stage")
 
 
@@ -90,8 +92,8 @@ SWITCHES = [
      lambda on: run("nmcli", "radio", "wifi", "on" if on else "off")),
     ("Bluetooth", "bluetooth", lambda: {"yes": True, "no": False}.get((re.findall(r"Powered: (\w+)", run("bluetoothctl", "show")) or [""])[0]),
      lambda on: run("bluetoothctl", "power", "on" if on else "off")),
-    ("Do not disturb", "notification-disabled", lambda: xf("xfce4-notifyd", "/do-not-disturb") == "true",
-     lambda on: run("xfconf-query", "-c", "xfce4-notifyd", "-p", "/do-not-disturb", "-n", "-t", "bool", "-s", "true" if on else "false")),
+    ("Do not disturb", "notification-disabled", lambda: run(f"{lmux.BIN}/focus-mode", "quiet") == "true",
+     lambda on: run(f"{lmux.BIN}/focus-mode", "quiet", "true" if on else "false")),
     ("Night light", "weather-clear-night", night, set_night),
     ("Focus mode", "view-fullscreen", own("focus-mode"), lambda on: run(f"{lmux.BIN}/focus-mode", "on" if on else "off")),
     ("Stage Manager", "view-app-grid", stage_on, lambda on: lmux.kwin_action("lmux Stage Manager")),
@@ -107,12 +109,20 @@ POWER = [  # label, icon, command, ask first
     ("Shut down", "system-shutdown", ["xfce4-session-logout", "--halt"], True),
 ]
 
+if lmux.WAYLAND:
+    PAGES = [("Sound", "kcm_pulseaudio"), ("Networks", "kcm_networkmanagement"), ("Bluetooth", "kcm_bluetooth"), ("Displays", "kcm_kscreen")]
+    MORE = [(t, ["systemsettings", p]) for t, p in PAGES if lmux.app(p)]
+    end = lambda what: ["busctl", "--user", "call", "org.kde.Shutdown", "/Shutdown", "org.kde.Shutdown", what]
+    commands = [["loginctl", "lock-session"], ["systemctl", "suspend"], end("logout"), end("logoutAndReboot"), end("logoutAndShutdown")]
+    POWER = [(t, i, c, ask) for (t, i, _, ask), c in zip(POWER, commands)]
+
 
 class Panel(Gtk.Window):
     def __init__(self):
         super().__init__(title="Quick settings", decorated=False, resizable=False, skip_taskbar_hint=True, skip_pager_hint=True,
                          type_hint=Gdk.WindowTypeHint.DIALOG)
         self.set_keep_above(True)
+        lmux.layer(self, top=12, right=12)  # top right, under the panel
         visual = self.get_screen().get_rgba_visual()
         if visual:
             self.set_visual(visual)
@@ -136,6 +146,8 @@ class Panel(Gtk.Window):
         return False
 
     def corner(self, size):  # top right, under the panel
+        if lmux.WAYLAND:
+            return
         area = self.get_display().get_monitor_at_point(0, 0).get_workarea()
         self.move(area.x + area.width - size.width - 12, area.y + 12)
 

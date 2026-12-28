@@ -10,6 +10,8 @@ state="$cfg/linux-macos-ux/look-before"   # exists only while the Mac look is on
 auto="$cfg/linux-macos-ux/look-auto"       # the two times; exists only while colours switch by themselves
 units="$cfg/systemd/user"
 xs=(/Net/ThemeName /Net/IconThemeName /Gtk/DecorationLayout)
+. "$(dirname "$(realpath "$0")")/../scripts/key.sh"
+if plasma; then state="$cfg/linux-macos-ux/look-before-plasma" xs=(colours icons gtk); fi
 deco=(library theme ButtonsOnLeft ButtonsOnRight)
 kw=(--file kwinrc --group org.kde.kdecoration2)
 
@@ -19,11 +21,33 @@ save() {
   local k tmp
   mkdir -p "$(dirname "$state")"
   tmp="$(mktemp "$state.XXXX")"
-  for k in "${xs[@]}"; do printf 'x\t%s\t%s\n' "$k" "$(xfconf-query -c xsettings -p "$k" 2>/dev/null || true)"; done >> "$tmp"
+  for k in "${xs[@]}"; do printf 'x\t%s\t%s\n' "$k" "$(getx "$k")"; done >> "$tmp"
   for k in "${deco[@]}"; do printf 'k\t%s\t%s\n' "$k" "$(kreadconfig6 "${kw[@]}" --key "$k" --default __unset__)"; done >> "$tmp"
   mv "$tmp" "$state"
 }
-setx() { xfconf-query -c xsettings -p "$1" -n -t string -s "$2"; }
+colours_=(--file kdeglobals --group General --key ColorScheme)
+gtk_=(--file "$cfg/gtk-3.0/settings.ini" --group Settings --key gtk-theme-name)
+interface=(org.gnome.desktop.interface gtk-theme)
+getx() {
+  case "$1" in
+    colours) kreadconfig6 "${colours_[@]}" ;;
+    icons) kreadconfig6 --file kdeglobals --group Icons --key Theme ;;
+    gtk) kreadconfig6 "${gtk_[@]}" ;;
+    *) xfconf-query -c xsettings -p "$1" 2>/dev/null || true ;;
+  esac
+}
+setx() { # setting, value    an empty value goes back to the system's own
+  case "$1" in
+    colours) plasma-apply-colorscheme "${2:-BreezeLight}" >/dev/null; [ -n "$2" ] || kwriteconfig6 "${colours_[@]}" --delete "" ;;
+    icons) "$(echo /usr/lib/*/libexec/plasma-changeicons)" "${2:-breeze}" >/dev/null 2>&1 ;;
+    gtk)
+      if [ -n "$2" ]; then mkdir -p "$cfg/gtk-3.0"; kwriteconfig6 "${gtk_[@]}" "$2"; else kwriteconfig6 "${gtk_[@]}" --delete ""; fi
+      # what running apps listen to, where there is one
+      busctl --user call org.kde.GtkConfig /GtkConfig org.kde.GtkConfig setGtkTheme s "${2:-Breeze}" >/dev/null 2>&1 ||
+        gsettings set "${interface[@]}" "${2:-Breeze}" 2>/dev/null || true ;;
+    *) if [ -n "$2" ]; then xfconf-query -c xsettings -p "$1" -n -t string -s "$2"; else xfconf-query -c xsettings -p "$1" -r; fi ;;
+  esac
+}
 
 on() {
   local gtk=WhiteSur-Light icons=WhiteSur-light win=WhiteSur
@@ -36,9 +60,15 @@ on() {
     [ -d "$data/$d" ] || { echo "Install the theme first: $(realpath "$(dirname "$0")/..")/scripts/install-mac-theme.sh" >&2; exit 1; }
   done
   is_on || save
-  setx /Net/ThemeName "$gtk"
-  setx /Net/IconThemeName "$icons"
-  setx /Gtk/DecorationLayout "close,minimize,maximize:"
+  if plasma; then
+    if [ "${1:-light}" = dark ]; then setx colours BreezeDark; else setx colours BreezeLight; fi
+    setx icons "$icons"
+    setx gtk "$gtk"
+  else
+    setx /Net/ThemeName "$gtk"
+    setx /Net/IconThemeName "$icons"
+    setx /Gtk/DecorationLayout "close,minimize,maximize:"
+  fi
   kwriteconfig6 "${kw[@]}" --key library org.kde.kwin.aurorae
   kwriteconfig6 "${kw[@]}" --key theme "__aurorae__svg__$win"
   kwriteconfig6 "${kw[@]}" --key ButtonsOnLeft XIA
@@ -51,7 +81,7 @@ off() {
     local kind key value
     while IFS=$'\t' read -r kind key value; do
       if [ "$kind" = x ]; then
-        if [ -n "$value" ]; then setx "$key" "$value"; else xfconf-query -c xsettings -p "$key" -r; fi
+        setx "$key" "$value"
       elif [ "$value" = __unset__ ]; then
         kwriteconfig6 "${kw[@]}" --key "$key" --delete ""
       else
@@ -63,7 +93,7 @@ off() {
   fi
   echo "Mac look is off."
 }
-colour() { case "$(xfconf-query -c xsettings -p /Net/ThemeName 2>/dev/null)" in *[Dd]ark) echo dark ;; *) echo light ;; esac; }
+colour() { case "$(getx "${xs[0]}")" in *[Dd]ark) echo dark ;; *) echo light ;; esac; }
 due() { # which colour it should be now
   local day night now
   read -r day night < "$auto"

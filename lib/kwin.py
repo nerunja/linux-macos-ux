@@ -11,10 +11,11 @@ READ = """
 var spaces = workspace.desktops.map(function (d) { return String(d.id); });
 var s = workspace.activeScreen.geometry, on = workspace.stackingOrder.map(function (w) { return String(w.internalId); });
 answer({ spaces: spaces, space: String(workspace.currentDesktop.id), width: s.width, height: s.height,
+    x: s.x, y: s.y, all: [workspace.virtualScreenSize.width, workspace.virtualScreenSize.height],
     windows: workspace.windowList().map(function (w) {
         var g = w.frameGeometry;
         return { id: String(w.internalId), app: String(w.resourceClass), name: String(w.resourceName), file: String(w.desktopFileName),
-            title: w.caption, pid: w.pid, normal: w.normalWindow && !w.skipTaskbar, active: w.active, all: w.onAllDesktops,
+            title: w.caption, pid: w.pid, normal: w.normalWindow && !w.skipTaskbar && String(w.resourceClass) !== "", active: w.active, all: w.onAllDesktops,
             spaces: w.desktops.map(function (d) { return String(d.id); }), max: w.maximizeMode === 3, at: on.indexOf(String(w.internalId)),
             place: [g.x, g.y, g.width, g.height].map(Math.round) };
     }) });
@@ -115,3 +116,4 @@ class Screen:
     def get_active_workspace(self): return Space(self, self.d["space"])
     def get_width(self): return self.d["width"]
     def get_height(self): return self.d["height"]
+    def staged(self): return any(w["title"] == "lmux-stage" and not w["app"] for w in self.d["windows"])

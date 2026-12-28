@@ -77,6 +77,26 @@ def kwin():
         yield "Apps", "Applications menu", "Super"
 
 
+def plasma():
+    """Our own keys, and those of Plasma's panel, search and session."""
+    folder = (os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")) + "/kglobalaccel"
+    for f in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
+        if f.startswith("lmux-key-"):
+            with open(f"{folder}/{f}", encoding="utf-8") as e:
+                found = dict(line.rstrip("\n").split("=", 1) for line in e if "=" in line)
+            yield "Apps", found["Name"], pretty(found["X-KDE-Shortcuts"])
+    c = configparser.RawConfigParser(delimiters=("=",), strict=False, interpolation=None)
+    c.optionxform = str
+    c.read(CONFIG + "/kglobalshortcutsrc", encoding="utf-8")
+    for part in "plasmashell", "ksmserver":
+        for action, value in (c.items(part) if c.has_section(part) else []):
+            fields = re.split(r"(?<!\\),", value, maxsplit=2)
+            keys = [k for k in fields[0].split("\\t") if k not in ("", "none", "Screensaver")]
+            if len(fields) == 3 and keys:
+                name = {"show-on-mouse-pos": "Clipboard history"}.get(action, re.sub(r"\\+,", ",", fields[2]))
+                yield "Apps", name, " or ".join(map(pretty, keys))
+
+
 def xfce():
     out = subprocess.run(["xfconf-query", "-c", "xfce4-keyboard-shortcuts", "-lv"], capture_output=True, text=True).stdout
     found = {}
@@ -94,7 +114,7 @@ def xfce():
 
 def main():
     rows = {}
-    for where, name, keys in [*kwin(), *xfce()]:
+    for where, name, keys in [*kwin(), *(plasma() if os.environ.get("XDG_SESSION_TYPE") == "wayland" else xfce())]:
         old = rows.get((where, name))
         rows[where, name] = f"{old} or {keys}" if old else keys
     items = sorted(rows.items(), key=lambda r: (ORDER.index(r[0][0]), r[0][1]))

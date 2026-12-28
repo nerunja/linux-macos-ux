@@ -4,14 +4,27 @@
 set -euo pipefail
 state="${XDG_CONFIG_HOME:-$HOME/.config}/linux-macos-ux/focus-before"   # exists only while it is on
 dnd=(-c xfce4-notifyd -p /do-not-disturb)
+. "$(dirname "$(realpath "$0")")/../scripts/key.sh"
+quiet() { # [true|false]    say whether notifications are held back, or change it
+  if ! plasma; then
+    if [ -n "${1:-}" ]; then xfconf-query "${dnd[@]}" -n -t bool -s "$1"; else xfconf-query "${dnd[@]}" 2>/dev/null || echo false; fi
+    return
+  fi
+  local until=(--file plasmanotifyrc --group DoNotDisturb --key Until)
+  case "${1:-}" in
+    true) kwriteconfig6 --notify "${until[@]}" 2099,1,1,0,0,0 ;;
+    false) kwriteconfig6 --notify "${until[@]}" --delete "" ;;
+    *) if [ -n "$(kreadconfig6 "${until[@]}")" ]; then echo true; else echo false; fi ;;
+  esac
+}
 effect() { busctl --user call org.kde.KWin /Effects org.kde.kwin.Effects "$1" s diminactive >/dev/null 2>&1 || true; }
 is_on() { [ -e "$state" ]; }
 on() {
   if ! is_on; then
     mkdir -p "$(dirname "$state")"
-    { xfconf-query "${dnd[@]}" 2>/dev/null || echo false; } > "$state"
+    quiet > "$state"
   fi
-  xfconf-query "${dnd[@]}" -n -t bool -s true
+  quiet true
   if [ -z "$(kreadconfig6 --file kwinrc --group Effect-diminactive --key Strength)" ]; then
     kwriteconfig6 --file kwinrc --group Effect-diminactive --key Strength 40
   fi
@@ -21,7 +34,7 @@ on() {
 }
 off() {
   if is_on; then
-    xfconf-query "${dnd[@]}" -n -t bool -s "$(cat "$state")"
+    quiet "$(cat "$state")"
     rm -f "$state"
   fi
   kwriteconfig6 --file kwinrc --group Plugins --key diminactiveEnabled --delete ""
@@ -33,5 +46,6 @@ case "${1:-}" in
   off) off ;;
   toggle) if is_on; then off; else on; fi ;;
   status) if is_on; then echo on; else echo off; fi ;;
+  quiet) quiet "${2:-}" ;;   # only the notifications, for quick settings
   *) echo "Usage: focus-mode on|off|toggle|status" >&2; exit 2 ;;
 esac

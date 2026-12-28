@@ -152,7 +152,7 @@ Window {
         }
 
         function staged(w) {
-            return w && w.managed && !w.deleted && w.normalWindow && !w.transient && !w.skipTaskbar && !w.onAllDesktops &&
+            return w && w.managed && String(w.resourceClass) !== "" && !w.deleted && w.normalWindow && !w.transient && !w.skipTaskbar && !w.onAllDesktops &&
                 w.minimizable && w.output === screen() && excluded.indexOf(appOf(w)) < 0;
         }
 

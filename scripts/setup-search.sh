@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Install the search theme. Bind search to Super+Space and the shortcut list to Super+K, through Xfce.
+# Install the search theme. Bind search to Super+Space and the shortcut list to Super+K.
 set -euo pipefail
 command -v rofi >/dev/null || { echo "Install rofi first: sudo apt install rofi" >&2; exit 1; }
 here="$(cd "$(dirname "$0")/.." && pwd)"
@@ -9,7 +9,7 @@ for f in shortcuts files; do install -m644 "$here/config/rofi/$f.rasi" "$(dirnam
 exclude="$(dirname "$theme")/search-exclude"
 [ -e "$exclude" ] || install -m644 "$here/config/search-exclude" "$exclude"   # yours to edit
 . "$here/scripts/key.sh"
-old="$(xfconf-query -c xfce4-keyboard-shortcuts -p '/commands/custom/<Super>space' 2>/dev/null || true)"
+old="$(plasma || xfconf-query -c xfce4-keyboard-shortcuts -p '/commands/custom/<Super>space' 2>/dev/null || true)"
 if [ "$old" = "rofi -show combi -theme $theme" ]; then xfconf-query -c xfce4-keyboard-shortcuts -p '/commands/custom/<Super>space' -r; fi  # an early version
 key '<Super>space' "$here/bin/spotlight"
 key '<Shift><Super>space' "$here/bin/spotlight --files"

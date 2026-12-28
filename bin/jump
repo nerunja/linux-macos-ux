@@ -1,7 +1,7 @@
 #!/usr/bin/python3
 """Go to an app: start it, bring it forward, or go to its next window.
 
-  jump 3               the third app in the dock, or the third line of the list below
+  jump 3               the third app in the dock (or Plasma's panel), or the third line of the list below
   jump google-chrome   by name
   jump --list
 
@@ -23,6 +23,8 @@ def listed():
             return [x.strip() for x in f if x.strip() and not x.startswith("#")]
     except FileNotFoundError:
         pass
+    if lmux.WAYLAND:
+        return plasma()
     out, folder = [], os.path.dirname(lmux.CONFIG) + "/plank/dock1/launchers/"
     order = re.search(r"\[.*\]", lmux.run("gsettings", "get", DOCK, "dock-items"))
     for item in ast.literal_eval(order[0]) if order else []:
@@ -34,6 +36,22 @@ def listed():
         if m:
             out.append(m[1])
     return out
+
+
+def plasma():
+    """The apps in the dock when it is on, else those pinned in Plasma's panel."""
+    base, ids = os.path.dirname(lmux.CONFIG), []
+    read = lambda name: open(base + name, encoding="utf-8").read() if os.path.exists(base + name) else ""
+    if os.path.exists(lmux.CONFIG + "/dock-plasma"):
+        m = re.search(r'^launchers="?([^"\n]*)', read("/crystal-dock/KDE/panel_1.conf"), re.M)
+        ids = m[1].split(";") if m else []
+    else:
+        text = read("/plasma-org.kde.plasma.desktop-appletsrc")
+        m = re.search(r"^launchers=(.*)", text, re.M)
+        ids = m[1].split(",") if m else ["preferred://filemanager", "preferred://browser"] if "icontasks" in text else []
+    kinds = {"preferred://filemanager": "inode/directory", "preferred://browser": "x-scheme-handler/https"}
+    apps = [lmux.Gio.AppInfo.get_default_for_type(kinds[i], False) if i in kinds else lmux.app(i.removeprefix("applications:")) for i in ids if i]
+    return [a.get_id().removesuffix(".desktop") for a in apps if a]
 
 
 def main(which):

@@ -7,13 +7,22 @@ set -uo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
 cfg="${XDG_CONFIG_HOME:-$HOME/.config}"
 data="${XDG_DATA_HOME:-$HOME/.local/share}"
-cat <<T
+. "$here/scripts/key.sh"
+if plasma; then cat <<T
+This will
+  - turn off focus mode, the Mac look and the dock, and put Plasma's panel back
+  - remove the keys, search entries, KWin scripts, app rules and Quick Look added from here
+  - give back the keys that Plasma had before, such as Super+1 to 4
+It keeps the packages, the WhiteSur theme files, your snippets and layouts, corners and workspaces, and this folder.
+T
+else cat <<T
 This will
   - turn off focus mode, the Mac look and the dock, and bring the bottom panel back
   - go back to the xfwm4 window manager, now and at login
   - remove the keys, search entries, KWin scripts, app rules, clipboard recorder and Quick Look added from here
 It keeps the packages, the WhiteSur theme files, your snippets and layouts, KWin's own settings, and this folder.
 T
+fi
 if [ "${1:-}" != --yes ]; then
   read -r -p "Type yes to go on: " a
   [ "$a" = yes ] || { echo "Nothing was changed."; exit 1; }
@@ -69,6 +78,12 @@ scripts_() {
     rm -rf "${data:?}/kwin/scripts/lmux-$s"
   done
 }
+menu_() { rm -f "$data/kio/servicemenus/lmux-quick-look.desktop" "$cfg/linux-macos-ux/plasma"; }
+xfce() { command -v xfconf-query >/dev/null; }   # may be missing where only Plasma is used
+unload() {
+  local s
+  for s in stage tiling desk snapbar; do busctl --user call org.kde.KWin /Scripting org.kde.kwin.Scripting unloadScript s "lmux-$s"; done
+}
 entries() { rm -f "$data"/applications/lmux-*.desktop "$data"/kglobalaccel/lmux-*.desktop && rm -rf "${data:?}/linux-macos-ux/rofi"; }
 
 step "focus mode off" "$here/bin/focus-mode" off
@@ -77,10 +92,12 @@ step "Mac look off" "$here/bin/mac-look" off
 step "dock off" "$here/bin/dock" off
 step "app rules removed" "$here/bin/app-rules" --remove-all
 step "clipboard recorder stopped" recorder
-step "keys removed" keys
-step "Quick Look removed from Thunar" thunar_
-step "xfwm4 at login" login
-step "xfwm4 now" "$here/bin/wm-switch" xfwm4
+! xfce || step "keys removed" keys
+! busctl --user status org.kde.kglobalaccel >/dev/null 2>&1 || step "KDE's keys given back" "$here/lib/plasma.py" undo
+step "Dolphin menu removed" menu_
+! command -v thunar >/dev/null || step "Quick Look removed from Thunar" thunar_
+! xfce || step "xfwm4 at login" login
+if plasma; then step "KWin scripts stopped" unload; else step "xfwm4 now" "$here/bin/wm-switch" xfwm4; fi
 step "KWin scripts removed" scripts_
 step "search entries removed" entries
 if [ "$bad" = 0 ]; then echo "Done. To set it up again, run $again."; else echo "Some steps failed; it is safe to run this again."; exit 1; fi

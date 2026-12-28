@@ -2,12 +2,11 @@
 thunar=0
 thunar_runs() { pgrep -u "$UID" -x -i thunar >/dev/null; }
 thunar_windows() {
-  /usr/bin/python3 - 2>/dev/null <<'P'
-import sys, gi
-gi.require_version("Wnck", "3.0")
-from gi.repository import Wnck
-s = Wnck.Screen.get_default(); s.force_update()
-sys.exit(0 if any((w.get_class_group_name() or "").lower() == "thunar" for w in s.get_windows()) else 1)
+  /usr/bin/python3 - "$here/lib" 2>/dev/null <<'P'
+import sys
+sys.path.insert(0, sys.argv[1])
+import lmux
+sys.exit(0 if any("thunar" in (w.get_class_group_name() or "").lower().split(".") for w in lmux.screen().get_windows()) else 1)
 P
 }
 thunar_stop() { # fails, and leaves it running, when it has windows open

@@ -6,6 +6,7 @@
 
 The history is kept in memory-backed storage and is gone after you log out.
 Copies that a password manager marks as secret are not recorded.
+On Plasma this opens Plasma's own history instead.
 """
 import hashlib
 import os
@@ -41,6 +42,8 @@ def keep(data, kind):
 
 
 def watch():
+    if lmux.WAYLAND:
+        return  # Plasma keeps a history itself
     lock = lmux.only_one("clipboard-watch")
     if not lock:
         return
@@ -94,6 +97,10 @@ def label(path):
 
 
 def choose():
+    if lmux.WAYLAND:
+        lmux.run("busctl", "--user", "call", "org.kde.kglobalaccel", "/component/plasmashell", "org.kde.kglobalaccel.Component",
+                 "invokeShortcut", "s", "show-on-mouse-pos")
+        return
     at = 0
     while True:
         paths, paused = entries(), os.path.exists(PAUSED)
