@@ -187,7 +187,8 @@ shows the result.
 
 Super+Esc opens volume, sound output, brightness of the laptop's own screen, Wi-Fi, Bluetooth, do not disturb, night
 light and its warmth, the switches for this project's features, and lock, sleep, log out, restart and shut down. The
-last three ask for a second click. The Tiling buttons set how the current workspace is tiled: off, all apps, or only
+last three ask for a second click. With the dock on, you also choose there when it hides: never, when a
+window needs the space, or always. The dock remembers this when you turn it off and on. The Tiling buttons set how the current workspace is tiled: off, all apps, or only
 the app you were in. The button below shows or hides the scratchpad, or opens a terminal in an empty one;
 showing it closes the panel. `bin/quick-settings --status` prints both.
 

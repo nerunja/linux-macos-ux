@@ -98,7 +98,7 @@ def quick_settings(s):
     g = s.state()["Quick settings"]["g"]; assert g[0] + g[2] <= 1600 and g[1] < 40, g
     s.press("Right"); assert "wpctl set-volume" in calls(s), calls(s)
     for want, x in ("nmcli radio wifi off", .13), ("bluetoothctl power on", .37):
-        y = g[1] + g[3] * .33
+        y = g[1] + g[3] * .28
         mouse(s, "--click", int(g[0] + g[2] * x), int(y)); assert want in calls(s), (want, calls(s), g)
     # power asks first
     y = int(g[1] + g[3] - 50); x = int(g[0] + g[2] * .9)
@@ -117,15 +117,27 @@ def quick_settings(s):
     p = begin(s, "quick-settings", wait=2.5); shot(s, "quick-settings-status")
     g = s.state()["Quick settings"]["g"]
     for x, want in (.59, "all apps"), (.59, "all apps"), (.84, "only AppA"), (.335, "off"):   # the second click keeps it
-        mouse(s, "--click", int(g[0] + g[2] * x), int(g[1] + g[3] * .567)); shot(s, "quick-settings-tiling")
+        mouse(s, "--click", int(g[0] + g[2] * x), int(g[1] + g[3] * .61)); shot(s, "quick-settings-tiling")
         assert status()[1] == "Tiling: " + want and p.poll() is None, (want, status(), g)
     s.press("Escape"); s.focus("a1"); s.press("Super_L", "Shift_L", "s")
     p = begin(s, "quick-settings", wait=2.5); g = s.state()["Quick settings"]["g"]
-    press = lambda: mouse(s, "--click", int(g[0] + g[2] * .59), int(g[1] + g[3] * .668))
+    press = lambda: mouse(s, "--click", int(g[0] + g[2] * .59), int(g[1] + g[3] * .704))
     press(); shot(s, "quick-settings-pad"); assert status()[2] == "Scratchpad: a1 (hidden)" and p.poll() is None, (status(), g)
     press(); s.until(lambda: p.poll() is not None, "panel to close"); assert status()[2] == "Scratchpad: a1 (showing)", status()
     cmd(s, "quick-settings", "--flip", "Night light"); assert subprocess.run(["kreadconfig6", "--file", "kwinrc", "--group", "NightColor", "--key", "Active"], env=s.env, capture_output=True, text=True).stdout == "true\n"
     cmd(s, "quick-settings", "--power", "Lock"); cmd(s, "quick-settings", "--power", "Log out"); assert "xflock4" in calls(s) and calls(s).endswith("xfce4-session-logout \n"), calls(s)
+    assert not errors(s), errors(s)
+
+def dock_hides(s):
+    """The auto-hide buttons in quick settings: greyed out while the dock is off."""
+    open(s.dir + "/standins/plank", "w").write("#!/bin/sh\n"); os.chmod(s.dir + "/standins/plank", 0o755); state = s.dir + "/config/linux-macos-ux/dock-panels"
+    subprocess.run(["xfconf-query", "-c", "xfce4-panel", "-p", "/panels", "-n", "-a", "-t", "int", "-s", "1", "-t", "int", "-s", "2"], env=s.env)
+    begin(s, "quick-settings", wait=2.5); g = s.state()["Quick settings"]["g"]; at = lambda x, y: mouse(s, "--click", int(g[0] + g[2] * x), g[1] + y); now = lambda: cmd(s, "dock", "autohide")
+    was = now(); [at(x, 286) for x in (.84, .59, .335)]; assert now() == was; shot(s, "dock-hides-off")
+    at(.62, 224); s.until(lambda: os.path.exists(state), "the dock"); time.sleep(1); assert now() == "off"
+    for x, want in (.84, "on"), (.59, "smart"), (.335, "off"), (.84, "on"): at(x, 286); assert now() == want, want
+    shot(s, "dock-hides"); cmd(s, "dock", "autohide", "app"); s.press("Escape"); begin(s, "quick-settings", wait=2.5); at(.59, 286); assert now() == "app"   # already as needed, so it is kept
+    at(.62, 224); s.until(lambda: not os.path.exists(state), "the dock to go"); cmd(s, "dock", "on"); assert now() == "app"; cmd(s, "dock", "off")        # and remembered
     assert not errors(s), errors(s)
 
 def modes(s):
@@ -463,7 +475,7 @@ def thunar(s):
     assert not [t for t in s.state() if t.endswith(".txt")]
     s.press("Control_L", "l"); s.press("space"); time.sleep(1); assert not [t for t in s.state() if t.endswith(".txt")], "Space in the location bar opened a file"
 
-SCENARIOS = {f.__name__: f for f in (thunar, file_search, gear, capture, delayed, clipboard, quick_look, workspaces, quick_settings, modes, timers, jump, focus, zones, side_zones, snap, snapbar, answers, look, rules, colours, undo)}
+SCENARIOS = {f.__name__: f for f in (thunar, file_search, gear, capture, delayed, clipboard, quick_look, workspaces, quick_settings, dock_hides, modes, timers, jump, focus, zones, side_zones, snap, snapbar, answers, look, rules, colours, undo)}
 live.SCENARIOS = {n: ((lambda s, f=f: (prepare(s), f(s))), {}) for n, f in SCENARIOS.items()}
 if __name__ == "__main__":
     names = sys.argv[1:] or list(SCENARIOS)

@@ -166,6 +166,7 @@ class Panel(Gtk.Window):
         self.sound()
         self.screen_light()
         self.switches()
+        self.dock_hides()
         self.status()
         self.row([self.button(t, None, lambda _, c=c: self.leave(c)) for t, c in MORE if GLib.find_program_in_path(c[0])])
         self.power()
@@ -266,6 +267,38 @@ class Panel(Gtk.Window):
         for c in self.warm.get_children():
             c.show()
 
+    def dock_hides(self):
+        """When the dock hides; greyed out while the dock is off."""
+        r = self.hides = Gtk.Box(spacing=12)
+        r.pack_start(Gtk.Label(label="Dock hides", xalign=0, width_chars=11), False, False, 0)
+        r.choices = Gtk.Box(spacing=8, homogeneous=True)
+        for label, value, tip in (("Never", "off", "Always show the dock"), ("When needed", "smart", "Hide it when a window needs the space"),
+                                  ("Always", "on", "Hide it until the pointer touches its edge")):
+            b = self.button(label, None, self.hide_dock)
+            b.value = value
+            b.tip = tip
+            r.choices.add(b)
+        r.pack_start(r.choices, True, True, 0)
+        self.box.add(r)
+        r.show_all()
+        r.set_no_show_all(True)
+        self.paint_hides()
+
+    def paint_hides(self):
+        on = run(f"{lmux.BIN}/dock", "status") == "on"
+        now = run(f"{lmux.BIN}/dock", "autohide")  # nothing if no dock is installed
+        for b in self.hides.choices.get_children():
+            b.set_sensitive(on)
+            b.set_tooltip_text(b.tip if on else "Turn on the dock first")
+            b.on = on and b.value == ("smart" if now == "app" else now)  # app: for the current app's windows only, set in the search
+            self.paint(b)
+        self.hides.set_visible(bool(now))
+
+    def hide_dock(self, b):
+        if not b.on:
+            run(f"{lmux.BIN}/dock", "autohide", b.value)
+            self.paint_hides()
+
     def status(self):
         """A line of buttons each, shown once the KWin script has answered."""
         rows, choices = {}, []
@@ -343,6 +376,8 @@ class Panel(Gtk.Window):
         def done():
             self.busy = False
             b.set_sensitive(True)
+            if text == "Dock":
+                self.paint_hides()
         threading.Thread(target=work, daemon=True).start()
 
     def power(self):

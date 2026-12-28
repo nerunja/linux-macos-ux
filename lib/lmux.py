@@ -309,6 +309,7 @@ CSS = b"""
 .lmux label { color: #f2f2f7; } .lmux .dim { color: #8e8e93; font-size: 12px; }
 .lmux button { background: #3a3a40; color: #f2f2f7; border: none; border-radius: 10px; padding: 8px 12px; box-shadow: none;
   text-shadow: none; }
+.lmux button:disabled { opacity: .4; }
 .lmux button:hover { background: #4a4a52; } .lmux button:focus { outline: 2px solid #0a84ff; }
 .lmux button.on, .lmux button:checked { background: #0a84ff; } .lmux button.warn { background: #d1383d; }
 .lmux scale trough { background: #3a3a40; min-height: 6px; border: none; border-radius: 3px; }

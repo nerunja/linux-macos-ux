@@ -20,10 +20,11 @@ set_panels() { # ids; the running panel only reads this list when it starts
   xfconf-query -c xfce4-panel -p /panels -a -n "${args[@]}"
   if [ -n "$(running xfce4-panel)" ]; then xfce4-panel --restart; fi
 }
-pin() { # first run only, so your own pins are never touched
+first() { # first run only, so your own pins and choice of when it hides are never touched
   local dir="$cfg/plank/dock1/launchers" app f
   [ -d "$dir" ] && return 0
   mkdir -p "$dir"
+  gsettings set "$schema" hide-mode none
   for app in thunar google-chrome firefox firefox_firefox xfce4-terminal code_code com.anthropic.Claude; do
     for f in "$HOME/.local/share/applications" /usr/share/applications /var/lib/snapd/desktop/applications; do
       [ -e "$f/$app.desktop" ] || continue
@@ -44,9 +45,8 @@ is_on() { [ -e "$state" ]; }
 on() {
   have_plank || { echo "Install the dock first: sudo apt install --no-install-recommends plank" >&2; exit 1; }
   if ! is_on; then
-    pin
+    first
     gsettings set "$schema" zoom-enabled true
-    gsettings set "$schema" hide-mode none
     gsettings set "$schema" theme 'Gtk+'      # follows the Mac look when that is on
     mkdir -p "$(dirname "$state")" "$(dirname "$autostart")"
     local ids keep=()
