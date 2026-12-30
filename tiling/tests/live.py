@@ -457,6 +457,18 @@ def dock_hidden(s):
     put("hide-mode", "window-dodge"); time.sleep(.5); peek("true"); program.kill(); program.wait(); assert get("hide-mode") == "'none'"
     modes(); s.until(lambda: get("hide-mode") == "'window-dodge'", "a peek cut short is put right", 6)
 
+def dock_reveal(s):
+    """With a real Plank: a window tiled to the full width does not keep the hidden Dock from coming out."""
+    s.env["GSETTINGS_BACKEND"] = "keyfile"
+    put = lambda k, v: subprocess.run(["gsettings", "set", "net.launchpad.plank.dock.settings:/net/launchpad/plank/docks/dock1/", k, v], env=s.env, check=True)
+    hidden = lambda: "IsViewable" in subprocess.run(["xwininfo", "-name", "lmux-dock-mark"], env=s.env, capture_output=True, text=True).stdout
+    put("position", "right"); put("hide-mode", "window-dodge")
+    s.start(["/usr/bin/python3", HERE + "/../../bin/modes"], s.env); s.start(["plank"], s.env)
+    s.until(lambda: s.js("return workspace.windowList().some(w=>w.dock)"), "plank", 60); time.sleep(2)
+    s.open("AppA", "a1"); s.open("AppB", "b1", "max"); s.do("a1", "w.minimized=true"); s.until(lambda: s.state()["b1"]["g"][2] > 1500, "one window across the screen")
+    s.until(hidden, "the Dock to hide")
+    hover(s, 800, 500); hover(s, 1599, 500); s.until(lambda: not hidden(), "the Dock to come out at the edge", 4)
+
 def dock_zoom(s):
     """With a real Plank: the raised zoom limit is taken, the stage strip's zoom stays its own, and removing it puts 200 back."""
     s.env["GSETTINGS_BACKEND"] = "keyfile"
@@ -558,11 +570,11 @@ SCENARIOS = {"all_apps": (all_apps, {}), "controls": (controls, {}), "app_leave"
     "app_move": (app_move, {}), "app_move_full": (app_move_full, {"otherApps": 1}),
     "settings_change": (settings_change, {}), "real_keys": (real_keys, {}),
     "dock_space": (dock_space, {}), "stage": (stage, {}), "stage_quit": (stage_quit, {}), "stage_tiled": (stage_tiled, {"loginMode": 1}),
-    "stage_settings": (stage_settings, {}), "stage_places": (stage_places, {}), "stage_zoom": (stage_zoom, {}), "stage_edges": (stage_edges, {}), "stage_dock": (stage_dock, {}), "stage_beside": (stage_beside, {}), "dock_zoom": (dock_zoom, {}), "dock_hidden": (dock_hidden, {}), "scratchpad": (scratchpad, {"loginMode": 1}), "workspace_keys": (workspace_keys, {}), "reports": (reports, {}),
+    "stage_settings": (stage_settings, {}), "stage_places": (stage_places, {}), "stage_zoom": (stage_zoom, {}), "stage_edges": (stage_edges, {}), "stage_dock": (stage_dock, {}), "stage_beside": (stage_beside, {}), "dock_zoom": (dock_zoom, {}), "dock_hidden": (dock_hidden, {}), "dock_reveal": (dock_reveal, {"loginMode": 1}), "scratchpad": (scratchpad, {"loginMode": 1}), "workspace_keys": (workspace_keys, {}), "reports": (reports, {}),
     "login_all": (login_all, {"loginMode": 1, "gap": 20, "neverTile": "never"}),
     "login_per": (login_per, {"loginMode": 2, "workspaceModes": "off,all,app,off"})}
 
-REAL = ("real_keys", "stage", "stage_quit", "stage_settings", "stage_places", "stage_dock", "stage_beside", "dock_zoom", "dock_hidden", "stage_zoom", "stage_edges", "workspace_keys")
+REAL = ("real_keys", "stage", "stage_quit", "stage_settings", "stage_places", "stage_dock", "stage_beside", "dock_zoom", "dock_hidden", "dock_reveal", "stage_zoom", "stage_edges", "workspace_keys")
 
 def run(name):
     f, config = SCENARIOS[name]; s = Session.__new__(Session); s.procs = []; t = time.time(); err = None

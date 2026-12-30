@@ -115,6 +115,21 @@ function release(w) {
     if (s.maximize !== 0) w.setMaximize((s.maximize & 1) !== 0, (s.maximize & 2) !== 0);
 }
 
+// KWin on X11 can put a resized window's unseen resize border, which reaches past the screen's edge,
+// over a hidden dock, which then never comes out. A change of stacking order puts it back beneath.
+function restack(w) {
+    var above = w.keepAbove;
+    w.keepAbove = !above;
+    w.keepAbove = above;
+}
+
+function place(w, rect) {
+    var g = w.frameGeometry;
+    if (g.x === rect.x && g.y === rect.y && g.width === rect.width && g.height === rect.height) return;
+    w.frameGeometry = rect;
+    restack(w);
+}
+
 function sync() {
     if (syncing) return;
     syncing = true;
@@ -128,7 +143,7 @@ function sync() {
                 shown.forEach(adopt);
                 shown.sort(function (a, b) { return order.indexOf(idOf(a)) - order.indexOf(idOf(b)); });
                 var rects = dwindle(shown.length, freeArea(screen, desktop), gap, s.ratio);
-                shown.forEach(function (w, i) { w.frameGeometry = rects[i]; });
+                shown.forEach(function (w, i) { place(w, rects[i]); });
             });
         });
         workspace.windowList().forEach(function (w) {
@@ -292,7 +307,7 @@ function snapTo(id, zone, screen, was) {
     if (w.maximizeMode !== 0) w.setMaximize(false, false);
     if (w.tile) w.tile = null;
     var rect = zoneRect(zone, freeArea(screen, workspace.currentDesktop), gap);
-    w.frameGeometry = rect;
+    place(w, rect);
     snapped[id] = rect;
     workspace.raiseWindow(w);
     workspace.activeWindow = w;
