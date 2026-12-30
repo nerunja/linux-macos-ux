@@ -44,15 +44,45 @@ with a large minimum size can overlap their neighbours.
 ## Stage Manager
 
 Super+A turns it on or off for the current workspace. One app's windows stay in the centre and the other apps wait in
-a strip at an edge of the screen; click one to bring it in. Switching by Alt+Tab, the dock or the panel works too.
+a dock-like strip at an edge of the screen; click one to bring it in. Switching by Alt+Tab, the dock or the panel works too.
 
 [Settings](#settings) cover the mode at login, the edge (left, right, top or bottom), where the icons sit along it
-(start, centre or end), window titles, icon size, strip size, auto-hide and apps to leave alone.
+(start, centre or end), window titles, icon size, strip size, when the stage strip hides and apps to leave alone.
+
+[Quick settings](#quick-settings-and-focus-mode) (Super+Esc) has the everyday choices, and remembers them:
+
+- **Stage uses:** the strip, or the Dock. With the Dock there is no strip; pick an app there to bring it in. Choosing it
+  turns the Dock on if it is off, which hides the bottom panel. If the Dock is not running, the strip shows.
+- **Stage strip side:** left, bottom or right. At first the strip keeps off the Dock's edge: with the Dock at the bottom it goes
+  left, and with the Dock at a side it goes to the bottom, moving by itself when the Dock does. Pick the Dock's own edge
+  and the two share it, side by side in one row. The picks for "Dock at the bottom" and "Dock at a side" are remembered
+  separately.
+- **Drag the strip** along its edge with the mouse to put it anywhere; a click still picks an app. The spot is remembered
+  for each edge, and dropping it near the middle centres it again. Beside the Dock it never covers it: it slides just
+  clear, and gets shorter if there is no room on either side.
+- On the Dock's own edge the strip is drawn like the Dock: same height, colour, transparency, corners, icon spacing and
+  running marks. It reads them off the Dock, so a new size or theme shows on both.
+- **Stage strip hides:** never, when a window needs the space, or always until the pointer touches the edge.
+- **Dock side** and **Dock hides** do the same for the Dock, and **Dock position** moves it along its edge. You
+  can also hold Ctrl and drag the Dock itself; near the middle it snaps back to the centre. While the Dock is
+  hidden a slim blue line marks the stretch of edge that brings it out, and moving the slider shows the Dock for a
+  moment. Drag without
+  Ctrl and a message reminds you of it, at most once a minute (unless mode messages are off).
+- **Dock icons** and **Stage strip icons** set each icon size. With **Link** on (as at first) the two move together to
+  the same value, and a new size from Plank's own preferences carries over to the strip. **Dock zoom** and **Stage strip zoom** have their own **Link** button, on at first like the icons'; with it on, both take
+  the same value and stop at the Dock's limit. Each is how much
+  the icon under the pointer grows, from 100% (not at all). The strip goes to 600%, the Dock to 280%; past that Plank
+  cuts its icons off. (Plank's own limit is 200%. Setup raises it for you alone, with `scripts/dock-zoom.sh`. It takes
+  effect when Plank next starts. If a Plank update brings new settings, run setup again.)
+
+The strip acts like a second dock: icons magnify under the pointer, the window's name shows beside it, a dot marks each
+running app, and the colours follow the desktop theme. Plasma keeps the strip's own colours, the sliders there set
+the strip only, and a strip sharing the Dock's edge is not moved clear of it.
 
 - The strip shows each app's icon and number of windows, not a live preview. It is as wide as the icons need: 72 pixels
-  at first, or 110 with titles on. Auto-hide leaves the whole screen to your windows.
-- A panel or dock that keeps space for itself is left clear. A dock set to hide does not keep any, so put the strip on
-  another edge.
+  at first, or 110 with titles on. A strip that hides leaves the whole screen to your windows; with tiling on, one that
+  hides when needed is mostly hidden, because tiled windows fill the screen.
+- A panel or dock that keeps space for itself is left clear.
 - When the centred app's last window closes, the app used before it comes in.
 - All-windows views, such as the top-left corner, still show the waiting apps.
 - Waiting apps are minimised, so they stay in the panel's window list. Turning it off brings them back and returns
@@ -80,7 +110,8 @@ terminal is picked up again; any other window stays on all workspaces and above 
 ## Modes: icons and messages
 
 The panel shows an icon for each of these while it is on, for the workspace you are on: Stage Manager, tiling and the scratchpad. Point
-at an icon for its name and state; click it for quick settings.
+at an icon for its name and state; click it for quick settings. A **Quick settings** icon, drawn as three sliders, is
+there all the time, so they are one click away with every mode off too.
 
 Large text in the centre of the screen says when you switch one of them, and which key undoes it. It never takes the keyboard, and clicks go
 through it. Super+S, which only shows or hides the scratchpad, says nothing. To get small notifications instead, or none, press Super+Space,
@@ -187,8 +218,9 @@ shows the result.
 
 Super+Esc opens volume, sound output, brightness of the laptop's own screen, Wi-Fi, Bluetooth, do not disturb, night
 light and its warmth, the switches for this project's features, and lock, sleep, log out, restart and shut down. The
-last three ask for a second click. With the dock on, you also choose there when it hides: never, when a
-window needs the space, or always. The dock remembers this when you turn it off and on. The Tiling buttons set how the current workspace is tiled: off, all apps, or only
+last three ask for a second click. With the dock on, you also choose there which edge it is on and when it hides: never, when a
+window needs the space, or always. The dock remembers this when you turn it off and on. The rows for
+[Stage Manager](#stage-manager) set what it switches with, where its strip goes and when that hides. The Tiling buttons set how the current workspace is tiled: off, all apps, or only
 the app you were in. The button below shows or hides the scratchpad, or opens a terminal in an empty one;
 showing it closes the panel. `bin/quick-settings --status` prints both.
 

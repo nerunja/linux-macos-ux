@@ -7,10 +7,13 @@ The KWin scripts report to it over D-Bus, so it sleeps until something changes.
   modes --messages [big|small|off]    big in the centre (default), small as a notification, or none; without a word: say which"""
 import os
 import sys
+import time
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"))
 import lmux  # noqa: E402
+import ctypes  # noqa: E402
 import json  # noqa: E402
 import warnings  # noqa: E402
+import gi  # noqa: E402
 from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango  # noqa: E402
 import cairo  # noqa: E402
 
@@ -20,6 +23,10 @@ WATCHER = "org.kde.StatusNotifierWatcher"
 XML = f"""<node><interface name="{lmux.MODES}">
 <method name="Report"><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="b" direction="in"/></method>
 <method name="Say"><arg type="s" direction="in"/><arg type="s" direction="in"/></method>
+<method name="DockSpan"><arg type="s" direction="out"/></method>
+<method name="DockLook"><arg type="s" direction="out"/></method>
+<method name="Peek"><arg type="b" direction="in"/></method>
+<method name="Place"><arg type="s" direction="in"/><arg type="d" direction="in"/></method>
 <signal name="Changed"><arg type="s"/><arg type="s"/></signal>
 </interface></node>"""
 ITEM = """<node><interface name="org.kde.StatusNotifierItem">
@@ -38,6 +45,7 @@ SHAPES = {  # white boxes on a blue tile, in 22nds: x, y, width, height
     "stage": [(4, 5, 3, 3), (4, 9.5, 3, 3), (4, 14, 3, 3), (9, 5, 9, 12)],
     "tiling": [(4, 5, 6.5, 12), (11.5, 5, 6.5, 5.5), (11.5, 11.5, 6.5, 5.5)],
     "scratchpad": [(6, 4, 10, 9), (4, 15.5, 14, 2)],
+    "quick": [(4, 5.5, 14, 1.5), (6, 4.5, 3, 3.5), (4, 10.5, 14, 1.5), (13, 9.5, 3, 3.5), (4, 15.5, 14, 1.5), (8, 14.5, 3, 3.5)],  # sliders
 }
 
 
@@ -196,15 +204,409 @@ class Message(Gtk.Window):
         return False
 
 
+class Rectangle(ctypes.Structure):
+    _fields_ = [("x", ctypes.c_short), ("y", ctypes.c_short), ("width", ctypes.c_ushort), ("height", ctypes.c_ushort)]
+
+
+class Dock:
+    """Where the Dock can be seen. Plank's window is as long as its screen edge; the part of it that takes the mouse is
+    the dock itself, or a sliver as long while it hides. KWin scripts cannot read that, so they ask."""
+    def __init__(self):
+        self.x = self.rest = self.pixels = None
+        self.found, self.skin = None, ""
+        Dock.current = self
+
+    def look(self):
+        """How the Dock's background is drawn, read off its window, so that the stage strip can be drawn the same way whatever
+        the size or theme: "away;edge;line;dot;insets". Three colours as r,g,b,a (on the far side from the screen edge, on the
+        near side, the outline), the colour of the running marks, and how far the outline is set in from the end, a number
+        for each pixel of height from the far side. "" until the Dock has been seen at rest."""
+        span = self.span()
+        if not span or not self.found:
+            return self.skin
+        x, y, width, height = map(int, span.split(","))
+        xid, left, top = self.found
+        _, px, py = Gdk.Display.get_default().get_default_seat().get_pointer().get_position()
+        if min(width, height) <= 8 or (x <= px < x + width and y <= py < y + height):     # hidden, or magnified
+            return self.skin
+        gi.require_version("GdkX11", "3.0")
+        from gi.repository import GdkX11
+        window = GdkX11.X11Window.foreign_new_for_display(Gdk.Display.get_default(), xid)
+        shot = window and Gdk.pixbuf_get_from_window(window, x - left, y - top, width, height)
+        if not shot or not shot.get_has_alpha():
+            return self.skin
+        data, stride, level = shot.get_pixels(), shot.get_rowstride(), width >= height
+        if (data, level) == self.pixels:
+            return self.skin
+        self.pixels = data, level
+        thick, length = (height, width) if level else (width, height)
+        screen = Gdk.Screen.get_default()
+        flip = y + height >= screen.get_height() if level else x > 0 and x + width >= screen.get_width()
+        def at(along, far):     # far: distance from the side that faces away from the screen's edge
+            across = far if (flip if level else not flip) else thick - 1 - far
+            i = across * stride + along * 4 if level else along * stride + across * 4
+            return tuple(data[i:i + 4])
+        def common(far):
+            seen = [c for c in (at(n, far) for n in range(length)) if c[3] > 8]
+            return max(set(seen), key=seen.count) if seen else (0, 0, 0, 0)
+        # Some themes let the icons stand out above the bar. The bar's rows are those with no hole from end to end.
+        solid = common(thick * 3 // 4)[3] // 2
+        def side(far):
+            n = next((n for n in range(length // 2) if at(n, far)[3] > solid), None)
+            return n if n is not None and all(at(m, far)[3] > solid for m in range(n, length - n)) else -1
+        inset = [side(far) for far in range(thick)]
+        rows = [far for far in range(thick) if inset[far] >= 0]
+        if not solid or len(rows) < 4:
+            return self.skin
+        first, last = rows[0], rows[-1]
+        fill, near, line = common(first + 2), common(last - 2), common(first)
+        marks = [at(n, far) for far in range(last - 3, thick) for n in range(length)]
+        dot = max((c for c in marks if c[3] > 100), key=lambda c: max(c[:3]) - min(c[:3]), default=(0, 0, 0, 0))
+        if max(dot[:3]) - min(dot[:3]) < 60:
+            dot = ()
+        text = lambda values: ",".join(map(str, values))
+        self.skin = ";".join(map(text, (fill, near, line, dot, inset, self.spacing(level, length))))
+        return self.skin
+
+    def spacing(self, level, length):
+        """(step, pad, size): from one Dock icon to the next, from the end of the bar to where the first one's share begins,
+        and the icon size those belong to.
+        Plank says where its icons are. () with fewer than two."""
+        try:
+            bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+            def ask(method, *args):
+                return bus.call_sync("net.launchpad.plank", "/net/launchpad/plank/dock1", "net.launchpad.plank.Items", method,
+                                     GLib.Variant("(s)", args) if args else None, None, Gio.DBusCallFlags.NONE, 500, None).unpack()
+            apps = ask("GetPersistentApplications")[0] + ask("GetTransientApplications")[0]
+            where = [ask("GetHoverPosition", uri) for uri in apps]
+        except GLib.Error:
+            return ()
+        along = sorted({w[0 if level else 1] for w in where if w[3]})
+        if len(along) < 2:
+            return ()
+        step = min(b - a for a, b in zip(along, along[1:]))
+        return step, max(0, (length - ask("GetCount")[0] * step) // 2), lmux.plank().get_int("icon-size")
+
+    def resting(self, r):
+        """The Dock is taller under the pointer. There, give the height it had while at rest."""
+        x, y, width, height = r
+        level = width >= height
+        _, px, py = Gdk.Display.get_default().get_default_seat().get_pointer().get_position()
+        if not (x <= px < x + width and y <= py < y + height):
+            if min(width, height) > 8:     # a hidden Dock shows only a sliver
+                self.rest = (level, min(width, height))
+        elif self.rest and self.rest[0] == level:
+            thick = self.rest[1]
+            screen = Gdk.Screen.get_default()
+            if level:
+                y, height = (y + height - thick if y + height >= screen.get_height() else y), thick
+            else:
+                x, width = (x + width - thick if x + width >= screen.get_width() else x), thick
+        return f"{x},{y},{width},{height}"
+
+    def span(self):
+        """"x,y,width,height" on the screen, or "" without a dock."""
+        if lmux.WAYLAND:
+            return ""
+        if self.x is None:
+            self.x, self.ext = ctypes.CDLL("libX11.so.6"), ctypes.CDLL("libXext.so.6")
+            self.x.XOpenDisplay.restype = ctypes.c_void_p
+            self.ext.XShapeGetRectangles.restype = ctypes.POINTER(Rectangle)
+            self.ext.XShapeGetRectangles.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int,
+                                                     ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_int)]
+            self.display = ctypes.c_void_p(self.x.XOpenDisplay(None))
+            gi.require_version("Wnck", "3.0")
+        from gi.repository import Wnck
+        screen = Wnck.Screen.get_default()
+        screen.force_update()
+        for w in screen.get_windows():
+            if (w.get_class_group_name() or "").lower() != "plank" or w.get_window_type() != Wnck.WindowType.DOCK:
+                continue
+            count, order = ctypes.c_int(), ctypes.c_int()
+            got = self.ext.XShapeGetRectangles(self.display, w.get_xid(), 2, ctypes.byref(count), ctypes.byref(order))  # 2: input
+            parts = [(r.x, r.y, r.x + r.width, r.y + r.height) for r in (got[i] for i in range(count.value))]
+            self.x.XFree(got)
+            if parts:
+                at = w.get_geometry()
+                left, top = min(p[0] for p in parts), min(p[1] for p in parts)
+                self.found = w.get_xid(), at.xp, at.yp
+                return self.resting([at.xp + left, at.yp + top, max(p[2] for p in parts) - left, max(p[3] for p in parts) - top])
+        return ""
+
+
+class Motion(ctypes.Structure):  # the start of XButtonEvent and XMotionEvent, which are laid out alike
+    _fields_ = [("type", ctypes.c_int), ("serial", ctypes.c_ulong), ("send_event", ctypes.c_int), ("display", ctypes.c_void_p),
+                ("window", ctypes.c_ulong), ("root", ctypes.c_ulong), ("subwindow", ctypes.c_ulong), ("time", ctypes.c_ulong),
+                ("x", ctypes.c_int), ("y", ctypes.c_int), ("x_root", ctypes.c_int), ("y_root", ctypes.c_int)]
+
+
+class Event(ctypes.Union):
+    _fields_ = [("motion", Motion), ("room", ctypes.c_long * 24)]
+
+
+class DockDrag:
+    """Ctrl+drag moves the Dock along its edge, which Plank cannot do itself. X11 only. A plain drag stays Plank's:
+    it reorders and removes icons that way."""
+    PRESS, RELEASE, MOVE, ENTER = 4, 5, 6, 7
+
+    def __init__(self, plank, say):
+        gi.require_version("Wnck", "3.0")
+        from gi.repository import Wnck
+        self.plank, self.kind, self.from_, self.taken = plank, Wnck.WindowType.DOCK, None, set()
+        self.say, self.watching, self.held, self.pressed, self.told = say, 0, True, None, 0
+        self.x = x = ctypes.CDLL("libX11.so.6")
+        x.XOpenDisplay.restype = ctypes.c_void_p
+        x.XGrabButton.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_uint, ctypes.c_ulong, ctypes.c_int, ctypes.c_uint,
+                                  ctypes.c_int, ctypes.c_int, ctypes.c_ulong, ctypes.c_ulong]
+        x.XPending.argtypes = x.XConnectionNumber.argtypes = x.XFlush.argtypes = [ctypes.c_void_p]
+        x.XNextEvent.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        x.XSelectInput.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_long]
+        x.XDefaultRootWindow.argtypes, x.XDefaultRootWindow.restype = [ctypes.c_void_p], ctypes.c_ulong
+        x.XQueryPointer.argtypes = [ctypes.c_void_p, ctypes.c_ulong] + [ctypes.c_void_p] * 7
+        self.display = x.XOpenDisplay(None)
+        GLib.io_add_watch(x.XConnectionNumber(self.display), GLib.PRIORITY_DEFAULT, GLib.IOCondition.IN, self.events)
+        self.screen = Wnck.Screen.get_default()
+        self.mark, self.soon = Mark(), 0
+        self.ext, base, errors = ctypes.CDLL("libXext.so.6"), ctypes.c_int(), ctypes.c_int()
+        self.ext.XShapeQueryExtension.argtypes = [ctypes.c_void_p] * 3
+        self.ext.XShapeSelectInput.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_ulong]
+        self.ext.XShapeQueryExtension(self.display, ctypes.byref(base), ctypes.byref(errors))
+        self.shape = base.value
+        self.screen.connect("window-opened", lambda _, w: self.grab(w))  # Plank may start after us, or again
+        self.screen.connect("window-closed", lambda *_: self.later())
+        self.screen.connect("active-window-changed", lambda *_: self.follow())
+        self.screen.force_update()
+        for w in self.screen.get_windows():
+            self.grab(w)
+        self.follow()
+        self.later()
+
+    def follow(self):  # the marker must not lie across a full-screen video
+        w = self.screen.get_active_window()
+        if w:
+            w.connect("state-changed", lambda *_: self.later())
+        self.later()
+
+    def later(self):
+        if not self.soon:
+            self.soon = GLib.timeout_add(150, self.marker)
+
+    def marker(self):
+        self.soon = 0
+        self.screen.force_update()
+        dock = next((w for w in self.screen.get_windows() if w.get_window_type() == self.kind
+                     and (w.get_class_group_name() or "").lower() == "plank"), None)
+        span, front = Dock.current.span(), self.screen.get_active_window()
+        x, y, width, height = map(int, span.split(",")) if span else (0, 0, 0, 0)
+        if not dock or min(width, height) > 2 or not span or (front and front.is_fullscreen()):  # hidden, it is a sliver
+            self.mark.hide()
+            return False
+        at = dock.get_geometry()
+        if at.heightp > at.widthp:
+            self.mark.at(at.xp if x < at.xp + at.widthp // 2 else at.xp + at.widthp - 4, y, 4, height)
+        else:
+            self.mark.at(x, at.yp if y < at.yp + at.heightp // 2 else at.yp + at.heightp - 4, width, 4)
+        return False
+
+    def grab(self, w):
+        if (w.get_class_group_name() or "").lower() != "plank" or w.get_window_type() != self.kind or w.get_xid() in self.taken:
+            return
+        self.taken.add(w.get_xid())
+        for locks in 0, 2, 16, 18:  # with Caps Lock and Num Lock on or off
+            # button 1 with Control (4); we get press, release and movement while it is held
+            self.x.XGrabButton(self.display, 1, 4 | locks, w.get_xid(), 0, 4 | 8 | 1 << 13, 1, 1, 0, 0)
+        self.x.XSelectInput(self.display, w.get_xid(), 1 << 4)  # say when the pointer comes onto the Dock
+        self.ext.XShapeSelectInput(self.display, w.get_xid(), 1)  # and when what shows of it changes
+        self.later()
+        self.x.XFlush(self.display)
+
+    # A plain drag is Plank's and cannot be taken over, so while the pointer is on the Dock we look, to say how to move it.
+    def pointer(self):
+        """(x, y, is button 1 down, is Control down)"""
+        root, child, mask = ctypes.c_ulong(), ctypes.c_ulong(), ctypes.c_uint()
+        x, y, a, b = ctypes.c_int(), ctypes.c_int(), ctypes.c_int(), ctypes.c_int()
+        self.x.XQueryPointer(self.display, self.x.XDefaultRootWindow(self.display), *map(ctypes.byref, (root, child, x, y, a, b, mask)))
+        return x.value, y.value, bool(mask.value & 1 << 8), bool(mask.value & 4)
+
+    def on_dock(self, x, y):
+        span = Dock.current.span()
+        if not span:
+            return False
+        left, top, width, height = map(int, span.split(","))
+        return left <= x < left + width and top <= y < top + height
+
+    def watch(self):
+        x, y, down, control = self.pointer()
+        if down:
+            if not self.held and self.on_dock(x, y):  # pressed on the Dock, not dragged onto it
+                self.pressed = x, y, control
+            elif self.pressed and not self.pressed[2] and abs(x - self.pressed[0]) + abs(y - self.pressed[1]) > 24:
+                self.pressed = None
+                if time.monotonic() - self.told > 60:  # reordering icons on purpose should not nag
+                    self.told = time.monotonic()
+                    self.say("Hold Ctrl to move the Dock", "A plain drag moves or removes an icon", 3)
+        else:
+            self.pressed = None
+            if not self.on_dock(x, y):
+                self.watching = 0
+                self.held = True
+                return False
+        self.held = down
+        return True
+
+    def events(self, *_):
+        event = Event()
+        while self.x.XPending(self.display):
+            self.x.XNextEvent(self.display, ctypes.byref(event))
+            if event.motion.type == self.shape:
+                self.later()
+            else:
+                self.handle(event.motion)
+        return True
+
+    def handle(self, e):
+        if e.type == self.ENTER:
+            if not self.watching:
+                self.held = self.pointer()[2]
+                self.watching = GLib.timeout_add(80, self.watch)
+        elif e.type == self.PRESS:
+            self.from_ = None
+            self.screen.force_update()
+            window = next((w for w in self.screen.get_windows() if w.get_xid() == e.window), None)
+            span = Dock.current.span()
+            if not window or not span:
+                return
+            at, (x, y, width, height) = window.get_geometry(), map(int, span.split(","))
+            upright = at.heightp > at.widthp  # on a side edge
+            start, length = (y, height) if upright else (x, width)
+            lo, room = (at.yp, at.heightp - length) if upright else (at.xp, at.widthp - length)
+            pointer = e.y_root if upright else e.x_root
+            self.from_ = upright, lo, room, pointer - start, pointer
+        elif e.type == self.MOVE and self.from_:
+            upright, lo, room, grip, first = self.from_
+            pointer = e.y_root if upright else e.x_root
+            if room <= 0 or abs(pointer - first) < 6:  # a click, not a drag
+                return
+            percent = max(-100, min(100, round((pointer - grip - lo) * 200 / room - 100)))  # Plank counts from the middle
+            self.plank.set_string("alignment", "center")
+            self.plank.set_int("offset", 0 if abs(percent) <= 3 else percent)
+        elif e.type == self.RELEASE:
+            self.from_ = None
+
+
+class Mark(Gtk.Window):
+    """A slim line at the edge where a hidden Dock waits, which only reacts there. Clicks go through it. X11 only."""
+    def __init__(self):
+        super().__init__(type=Gtk.WindowType.POPUP, title="lmux-dock-mark", accept_focus=False, type_hint=Gdk.WindowTypeHint.NOTIFICATION)
+        visual = self.get_screen().get_rgba_visual()
+        if visual:
+            self.set_visual(visual)
+        self.set_app_paintable(True)
+        self.connect("draw", self.paint)
+
+    def paint(self, _, c):
+        c.set_operator(cairo.OPERATOR_SOURCE)
+        c.set_source_rgba(.04, .52, 1, .85)
+        c.paint()
+        return True
+
+    def at(self, x, y, width, height):
+        self.move(x, y)
+        self.resize(width, height)
+        self.set_size_request(width, height)
+        self.show()
+        self.get_window().input_shape_combine_region(cairo.Region(), 0, 0)
+        self.get_window().raise_()
+
+
+class Peek:
+    """Keeps a hiding Dock out for a moment, so that it can be seen while it is being moved."""
+    def __init__(self, plank):
+        self.plank, self.timer, self.note = plank, 0, lmux.runtime("dock-peek")
+        self.over()  # if we ended in the middle of one
+
+    def show(self, on):
+        if not on:  # the user has just chosen how it hides: leave that alone
+            self.forget()
+            return
+        mode = self.plank.get_string("hide-mode")
+        if mode != "none":
+            with open(self.note, "w") as f:
+                f.write(mode)
+            self.plank.set_string("hide-mode", "none")
+        if os.path.exists(self.note):
+            if self.timer:
+                GLib.source_remove(self.timer)
+            self.timer = GLib.timeout_add(1500, self.over)
+
+    def over(self):
+        try:
+            with open(self.note) as f:
+                mode = f.read()
+            if self.plank.get_string("hide-mode") == "none":
+                self.plank.set_string("hide-mode", mode)
+                Gio.Settings.sync()
+        except OSError:
+            pass
+        self.forget()
+        return False
+
+    def forget(self):
+        if self.timer:
+            GLib.source_remove(self.timer)
+            self.timer = 0
+        if os.path.exists(self.note):
+            os.unlink(self.note)
+
+
+class Look:
+    """Keeps Stage Manager's strip like the Dock: the theme's colours, and the icon size and zoom while those are linked. X11 only."""
+    def __init__(self):
+        self.timer = 0
+        self.plank, self.theme = lmux.plank(), Gtk.Settings.get_default()
+        if self.plank:
+            self.plank.connect("changed", lambda *_: self.later())
+        for name in "gtk-theme-name", "gtk-application-prefer-dark-theme":
+            self.theme.connect("notify::" + name, lambda *_: self.later())
+        self.later()
+
+    def later(self):  # once, after a slider has stopped and the new theme is loaded
+        if self.timer:
+            GLib.source_remove(self.timer)
+        self.timer = GLib.timeout_add(500, self.apply)
+
+    def apply(self):
+        self.timer = 0
+        values = {}
+        if self.plank:
+            if lmux.stage_read("linkSizes") != "0":    # quick settings can give each its own
+                values = {"iconSize": self.plank.get_int("icon-size")}
+            if lmux.stage_read("linkZoom") != "0":
+                values["zoom"] = self.plank.get_int("zoom-percent") if self.plank.get_boolean("zoom-enabled") else 100
+        style = Gtk.Window().get_style_context()
+        for key, name in ("barColor", "theme_bg_color"), ("textColor", "theme_fg_color"):
+            found, colour = style.lookup_color(name)
+            if found:
+                values[key] = "#" + "".join(f"{round(c * 255):02x}" for c in (colour.red, colour.green, colour.blue))
+        lmux.stage_write(values)
+        return False
+
+
 class Modes:
     def __init__(self):
         self.now, self.icons, self.message, self.last = {}, {}, None, 0
+        self.dock, self.peek = Dock(), None
+        # there all the time: the icons of the modes come and go, and with them would go the way to quick settings
+        self.home = self.make_icon("quick", "Quick settings")
         self.bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
         self.bus.register_object_with_closures2("/", Gio.DBusNodeInfo.new_for_xml(XML).interfaces[0], self.called, None, None)
         Gio.bus_own_name_on_connection(self.bus, lmux.MODES, Gio.BusNameOwnerFlags.NONE, None, None)
         watch = lambda name, here, gone: Gio.bus_watch_name_on_connection(self.bus, name, Gio.BusNameWatcherFlags.NONE, here, gone)
-        watch(WATCHER, lambda *_: [i.register() for i in self.icons.values()], None)
+        watch(WATCHER, lambda *_: [i.register() for i in (self.home, *self.icons.values())], None)
         watch("org.kde.KWin", lambda *_: self.ask(), lambda *_: self.forget())
+
+    def make_icon(self, kind, text):
+        return (Icon if lmux.WAYLAND or os.environ.get("LMUX_TRAY") == "new" else XIcon)(kind, text)     # the tests set it
 
     def ask(self):
         for name in "Stage", "Tiling", "Scratchpad":
@@ -217,15 +619,25 @@ class Modes:
             self.icons.pop(kind).remove()
 
     def called(self, _bus, _sender, _path, _interface, method, args, call):
+        if method in ("DockSpan", "DockLook"):
+            call.return_value(GLib.Variant("(s)", (self.dock.span() if method == "DockSpan" else self.dock.look(),)))
+            return
         call.return_value(None)
-        if method == "Say":
+        if method == "Peek":
+            if self.peek:
+                self.peek.show(*args.unpack())
+        elif method == "Place":  # where the strip was dragged to; Stage Manager knows already, so it is not reloaded
+            key, percent = args.unpack()
+            if key in ("at0", "at1", "at2", "at3") and 0 <= percent <= 100:
+                lmux.stage_write({key: round(percent)}, reload=False)
+        elif method == "Say":
             self.say(*args.unpack(), 4)
         else:
             self.report(*args.unpack())
 
     def report(self, kind, text, asked):
         """asked: a key or a click did it, so it deserves a message."""
-        if kind not in SHAPES:
+        if kind not in ("stage", "tiling", "scratchpad"):
             return
         data, before = json.loads(text), self.now.get(kind)
         self.now[kind] = data
@@ -234,7 +646,7 @@ class Modes:
         if on and kind in self.icons:
             self.icons[kind].rename(words)
         elif on:
-            self.icons[kind] = (Icon if lmux.WAYLAND or os.environ.get("LMUX_TRAY") == "new" else XIcon)(kind, words)  # the tests set it
+            self.icons[kind] = self.make_icon(kind, words)
         elif kind in self.icons:
             self.icons.pop(kind).remove()
         self.bus.emit_signal(None, "/", lmux.MODES, "Changed", GLib.Variant("(ss)", (kind, text)))
@@ -287,4 +699,7 @@ if __name__ == "__main__":
         lock = lmux.only_one("modes")
         if lock:
             modes = Modes()
+            look = None if lmux.WAYLAND else Look()
+            modes.peek = Peek(look.plank) if look and look.plank else None
+            drag = None if lmux.WAYLAND or not look.plank else DockDrag(look.plank, modes.say)
             Gtk.main()

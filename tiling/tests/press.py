@@ -1,5 +1,6 @@
 """Hold the given keys in order, then release them; or --move X Y, or --click X Y;
-or --drag X1 Y1 X2 Y2 [KEY held while moving]; or --path X Y X Y ... (a slow drag along points) (XTest)."""
+or --drag X1 Y1 X2 Y2 [KEY held while moving, +KEY held from before the press]; or --path X Y X Y ... (a slow drag along points);
+or --flick X1 Y1 X2 Y2 (to the first point and at once on to the second, quicker than a new window comes up) (XTest)."""
 import ctypes as C
 import sys
 import time
@@ -15,6 +16,12 @@ if sys.argv[1] in ("--move", "--click"):
         t.XTestFakeButtonEvent(d, 1, down, 0)
         x.XSync(d, 0)
         time.sleep(.08)
+    sys.exit()
+if sys.argv[1] == "--flick":
+    for a, b in zip(map(int, sys.argv[2::2]), map(int, sys.argv[3::2])):
+        t.XTestFakeMotionEvent(d, -1, a, b, 0)
+        x.XSync(d, 0)
+        time.sleep(.004)
     sys.exit()
 if sys.argv[1] == "--path":
     pts = list(zip(map(int, sys.argv[2::2]), map(int, sys.argv[3::2])))
@@ -34,7 +41,11 @@ if sys.argv[1] == "--path":
     sys.exit()
 if sys.argv[1] == "--drag":
     x1, y1, x2, y2 = map(int, sys.argv[2:6])
-    held = [x.XKeysymToKeycode(d, C.c_ulong(x.XStringToKeysym(k.encode()))) for k in sys.argv[6:]]
+    code = lambda k: x.XKeysymToKeycode(d, C.c_ulong(x.XStringToKeysym(k.encode())))
+    held = [code(k) for k in sys.argv[6:] if k[0] != "+"]
+    before = [code(k[1:]) for k in sys.argv[6:] if k[0] == "+"]
+    for k in before:
+        t.XTestFakeKeyEvent(d, k, 1, 0)
     steps = [(x1, y1)] + [(x1 + (x2 - x1) * i // 12, y1 + (y2 - y1) * i // 12) for i in range(1, 13)]
     for i, (a, b) in enumerate(steps):
         t.XTestFakeMotionEvent(d, -1, a, b, 0)
@@ -51,7 +62,7 @@ if sys.argv[1] == "--drag":
     t.XTestFakeButtonEvent(d, 1, 0, 0)
     x.XSync(d, 0)
     time.sleep(.2)
-    for k in held:
+    for k in held + before:
         t.XTestFakeKeyEvent(d, k, 0, 0)
     x.XSync(d, 0)
     sys.exit()

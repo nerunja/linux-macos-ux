@@ -8,13 +8,30 @@
     <entry name="loginMode" type="Int"><default>0</default></entry>
     <!-- 0 left, 1 right, 2 top, 3 bottom -->
     <entry name="side" type="Int"><default>0</default></entry>
+    <!-- the same while the Dock is at a side; never the Dock's own edge -->
+    <entry name="sideBeside" type="Int"><default>3</default></entry>
     <!-- along that edge: 0 top or left, 1 centre, 2 bottom or right -->
     <entry name="align" type="Int"><default>1</default></entry>
     <!-- 0 fits the contents -->
     <entry name="stripWidth" type="Int"><default>0</default></entry>
     <entry name="iconSize" type="Int"><default>48</default></entry>
+    <!-- percent the icon under the pointer grows to; 100 is off -->
+    <entry name="zoom" type="Int"><default>150</default></entry>
+    <!-- bin/modes keeps these like the desktop theme -->
+    <entry name="barColor" type="String"><default>#232327</default></entry>
+    <entry name="textColor" type="String"><default>#f2f2f7</default></entry>
+    <!-- the edge the strip may share with the Dock, -1 none -->
+    <entry name="shareEdge" type="Int"><default>-1</default></entry>
+    <!-- how far along each edge (left, right, top, bottom) the strip was dragged, in percent; -1 goes by align -->
+    <entry name="at0" type="Int"><default>-1</default></entry>
+    <entry name="at1" type="Int"><default>-1</default></entry>
+    <entry name="at2" type="Int"><default>-1</default></entry>
+    <entry name="at3" type="Int"><default>-1</default></entry>
     <entry name="showTitles" type="Bool"><default>false</default></entry>
-    <entry name="autoHide" type="Bool"><default>false</default></entry>
+    <!-- 0 never, 1 while a window needs the space, 2 until the pointer touches the edge -->
+    <entry name="hide" type="Int"><default>0</default></entry>
+    <!-- 0 the strip, 1 the Dock, while one is running -->
+    <entry name="switcher" type="Int"><default>0</default></entry>
     <entry name="excluded" type="String"><default>plank,xfce4-panel,xfdesktop,rofi,lmux-scratchpad</default></entry>
   </group>
 </kcfg>

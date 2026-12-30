@@ -3,6 +3,7 @@
 Usage: live.py [--wayland] [scenario ...]   (each scenario gets its own KWin)
 --wayland uses kwin_wayland on a virtual screen, and leaves out what needs a real mouse or keyboard."""
 import fcntl, json, os, re, shutil, signal, subprocess, sys, tempfile, time
+import gi
 from concurrent.futures import ThreadPoolExecutor
 HERE = os.path.dirname(os.path.abspath(__file__))
 WAYLAND = "--wayland" in sys.argv
@@ -341,6 +342,53 @@ def stage_places(s):
                               ("0", "0", 36, 40), ("0", "2", 36, 960), ("1", "0", 1564, 40), ("1", "1", 1564, 500)):
         stage_put(s, side=side, align=align); now = shown(s); click(s, x, y); assert shown(s) != now, (side, align)
 
+def lens(s):
+    """The magnified copy of the strip: its rectangle, or None."""
+    out = subprocess.run(["xwininfo", "-name", "lmux-stage-lens"], env=s.env, capture_output=True, text=True).stdout
+    if "IsViewable" not in out: return None
+    at = {k.strip(): int(v) for k, _, v in (l.partition(":") for l in out.split("\n")) if v.strip().lstrip("-").isdigit()}
+    return [at[k] for k in ("Absolute upper-left X", "Absolute upper-left Y", "Width", "Height")]
+
+def hover(s, x, y): subprocess.run(["/usr/bin/python3", HERE + "/press.py", "--move", str(x), str(y)], env=s.env, check=True); time.sleep(.6)
+
+def stage_zoom(s):
+    """The pointer on the strip brings up a wider copy with magnified icons; the strip and the windows stay as they are."""
+    for c, t in ("AppA", "a1"), ("AppB", "b1"), ("AppC", "c1"): s.open(c, t)
+    stage_put(s, loginMode="1"); s.focus("a1"); time.sleep(.5)
+    for side, rest, on, off, wide in (("0", (800, 500), (36, 464), (400, 464), 2), ("1", (800, 500), (1564, 464), (1200, 464), 2),
+                                      ("3", (800, 500), (764, 964), (764, 700), 3), ("2", (800, 500), (764, 36), (764, 300), 3)):
+        hover(s, *rest); stage_put(s, side=side); where = lambda: {t: w for t, w in geo(s).items() if t}; was = (strip(s), active(s), where()); assert lens(s) is None
+        hover(s, *on); got = lens(s); assert got and got[wide] > 80, (side, got); assert (strip(s), active(s), where()) == was, (side, was, strip(s), active(s), where())
+        hover(s, *off); assert lens(s) is None, (side, lens(s))
+        hover(s, *on); before = shown(s); click(s, *on); assert shown(s) != before and lens(s), (side, shown(s), lens(s))
+    hover(s, 800, 500); stage_put(s, side="0", zoom="100"); hover(s, 36, 464); assert lens(s)     # no zoom still has the names
+    before = shown(s); click(s, 36, 536); assert shown(s) != before, shown(s)
+    hover(s, 800, 500); stage_put(s, zoom="200"); hover(s, 36, 464); small = lens(s); hover(s, 800, 500)
+    stage_put(s, zoom="600"); hover(s, 36, 464); big = lens(s); assert big and big[2] > small[2] + 150, (small, big)
+    if os.environ.get("LMUX_SHOTS"):
+        subprocess.run(["/usr/bin/python3", "-c", "import sys,gi;gi.require_version('Gdk','3.0');from gi.repository import Gdk;w=Gdk.get_default_root_window();"
+            "Gdk.pixbuf_get_from_window(w,0,0,w.get_width(),w.get_height()).savev(sys.argv[1],'png',[],[])", os.environ["LMUX_SHOTS"] + "/stage-zoom-600.png"], env=s.env)
+    before = shown(s); click(s, 36, 464); assert shown(s) != before and lens(s), (shown(s), lens(s))
+    hover(s, 1500, 500); assert lens(s) is None, lens(s)
+    s.press("Super_L", "a"); assert lens(s) is None and strip(s) is None
+
+def stage_edges(s):
+    """The magnified copy comes only with the pointer level with the icons, and never stays behind."""
+    name = lambda: re.findall(r"Window id: (0x\w+)", subprocess.run(["xwininfo", "-name", "lmux-stage-lens"], env=s.env, capture_output=True, text=True).stdout)
+    gone = lambda: not any(lens(s) or time.sleep(.05) for _ in range(15))     # not even for a moment
+    for c, t in ("AppA", "a1"), ("AppB", "b1"), ("AppC", "c1"): s.open(c, t)
+    stage_put(s, loginMode="1"); s.focus("a1"); time.sleep(.5)
+    hover(s, 800, 500); hover(s, 36, 464); one = name(); time.sleep(1); assert one and name() == one, (one, name())   # on an icon: one, which stays
+    hover(s, 800, 500); hover(s, 36, 620); assert gone(), "past the end of the bar"
+    hover(s, 800, 500); stage_put(s, side="3"); hover(s, 1000, 964); assert gone(), "beside the bar at the bottom"
+    hover(s, 800, 500); stage_put(s, side="0")
+    for n in range(5):   # across the icons and gone before the copy is up
+        hover(s, 800, 500)
+        subprocess.run(["/usr/bin/python3", HERE + "/press.py", "--flick", "36", "464", "800", "500"], env=s.env, check=True)
+        time.sleep(1); assert lens(s) is None, ("left behind", n, lens(s))
+    stage_put(s, hide="2"); hover(s, 1, 100); hover(s, 800, 100); time.sleep(1)     # the edge, far from the icons
+    assert lens(s) is None and strip(s)[2] == 4, ("the hiding strip", lens(s), strip(s))
+
 def stage_settings(s):
     put = lambda k, v: stage_put(s, **{k: v})
     s.open("AppA", "a1"); s.open("AppB", "b1"); put("loginMode", "1"); assert shown(s) == ["b1"] and strip(s)[2] == 72
@@ -352,12 +400,148 @@ def stage_settings(s):
     # KWin rereading its settings must not cost the strip its clicks
     put("align", "1"); put("align", "1")
     for _ in range(2): now = shown(s); click(s, 800, 36); assert shown(s) != now
-    put("side", "3"); put("autoHide", "true"); assert strip(s)[:4] == [0, 996, 1598, 4], strip(s)
-    put("autoHide", "false"); put("align", "1")
+    put("side", "3"); put("hide", "2"); assert strip(s)[:4] == [0, 996, 1598, 4], strip(s)
+    put("hide", "0"); put("align", "1")
     put("side", "1"); put("stripWidth", "200"); assert strip(s)[:3] == [1400, 0, 200], strip(s)
-    put("autoHide", "true"); assert strip(s)[:3] == [1596, 0, 4], strip(s)
+    put("hide", "2"); assert strip(s)[:3] == [1596, 0, 4], strip(s)
     subprocess.run(["/usr/bin/python3", HERE + "/press.py", "--move", "1598", "500"], env=s.env); time.sleep(.6); assert strip(s)[2] == 200, strip(s)
+    # only while a window needs the space
+    subprocess.run(["/usr/bin/python3", HERE + "/press.py", "--move", "800", "500"], env=s.env)
+    put("showTitles", "false"); put("stripWidth", "0"); put("side", "0"); s.do("b1", "w.frameGeometry={x:200,y:20,width:400,height:300}")
+    put("hide", "1"); assert strip(s)[:4] == [0, 0, 72, 998], strip(s)
+    s.do("b1", "w.frameGeometry={x:30,y:20,width:400,height:300}"); assert strip(s)[2] == 4 and at() == [30, 20, 400, 300], (strip(s), at())
+    s.do("b1", "w.frameGeometry={x:300,y:20,width:400,height:300}"); assert strip(s)[2] == 72, strip(s)
+    put("hide", "0"); assert strip(s)[:4] == [0, 0, 72, 1000], strip(s)
     put("loginMode", "0"); assert shown(s) == ["a1", "b1"] and strip(s) is None
+
+def stage_dock(s):
+    """With a real Plank: the strip keeps off its edge and follows it, or the Dock takes the strip's place."""
+    s.env["GSETTINGS_BACKEND"] = "keyfile"   # this test's own Plank settings
+    put = lambda k, v: subprocess.run(["gsettings", "set", "net.launchpad.plank.dock.settings:/net/launchpad/plank/docks/dock1/", k, v], env=s.env, check=True)
+    side = lambda: strip(s) and ("bottom" if strip(s)[2] > 500 else "left" if strip(s)[0] == 0 else "right")
+    on = lambda want, what: s.until(lambda: side() == want, f"{what}: the strip at {want}, not {side()}", 6)
+    s.open("AppA", "a1"); s.open("AppB", "b1"); stage_put(s, loginMode="1"); on("left", "no dock")
+    put("position", "bottom"); dock = s.start(["plank"], s.env)
+    s.until(lambda: s.js("return workspace.windowList().some(w=>w.dock)"), "plank", 60); time.sleep(1); on("left", "dock at the bottom")
+    put("position", "left"); on("bottom", "dock on the left")
+    put("position", "right"); on("bottom", "dock on the right")
+    stage_put(s, sideBeside="0"); on("left", "picked left")
+    put("position", "left"); on("bottom", "the dock took the pick")
+    put("position", "bottom"); stage_put(s, side="1"); on("right", "picked right")
+    put("position", "left"); put("hide-mode", "auto"); stage_put(s, sideBeside="1"); on("right", "a hiding dock")
+    stage_put(s, switcher="1"); s.until(lambda: side() is None, "no strip beside the dock"); assert len(shown(s)) == 1
+    other = sorted({"a1", "b1"} - set(shown(s))); s.focus(other[0]); time.sleep(1); assert shown(s) == other   # as the dock would
+    dock.terminate(); dock.wait(); on("right", "the dock has gone")
+    s.press("Super_L", "a"); time.sleep(.5); assert strip(s) is None and shown(s) == ["a1", "b1"]
+
+def dock_hidden(s):
+    """With a real Plank: a line marks where the hidden Dock is, and it comes out while it is being moved."""
+    s.env["GSETTINGS_BACKEND"] = "keyfile"
+    schema = "net.launchpad.plank.dock.settings:/net/launchpad/plank/docks/dock1/"
+    put = lambda k, v: subprocess.run(["gsettings", "set", schema, k, v], env=s.env, check=True)
+    get = lambda k: subprocess.run(["gsettings", "get", schema, k], env=s.env, capture_output=True, text=True).stdout.strip()
+    def mark():
+        out = subprocess.run(["xwininfo", "-name", "lmux-dock-mark"], env=s.env, capture_output=True, text=True).stdout
+        at = {k.strip(): int(v) for k, _, v in (l.partition(":") for l in out.split("\n")) if v.strip().lstrip("-").isdigit()}
+        return [at[k] for k in ("Absolute upper-left X", "Absolute upper-left Y", "Width", "Height")] if "IsViewable" in out else None
+    modes = lambda: s.start(["/usr/bin/python3", HERE + "/../../bin/modes"], s.env)
+    put("position", "left"); program = modes(); s.start(["plank"], s.env); s.until(lambda: s.js("return workspace.windowList().some(w=>w.dock)"), "plank", 60)
+    s.open("AppA", "a1"); time.sleep(2); hover(s, 800, 500); assert mark() is None, mark()
+    put("hide-mode", "auto"); s.until(mark, "the line"); at = mark(); assert at[0] == 0 and at[2] == 4 and at[3] > 40, at
+    hover(s, 0, at[1] + at[3] // 2); s.until(lambda: not mark(), "the Dock to come out over the line"); hover(s, 800, 500); s.until(mark, "the line again")
+    put("offset", "60"); s.until(lambda: mark() and mark()[1] > at[1] + 40, "the line to follow the Dock")
+    s.do("a1", "w.fullScreen=true"); s.focus("a1"); s.until(lambda: not mark(), "no line over full screen"); s.do("a1", "w.fullScreen=false"); s.until(mark, "the line after it")
+    peek = lambda on: (s.bus("org.lmux.Modes", "/", "org.lmux.Modes", "Peek", "b", on), time.sleep(.6))
+    peek("true"); assert get("hide-mode") == "'none'" and not mark(), (get("hide-mode"), mark()); s.until(lambda: get("hide-mode") == "'auto'", "it hides again", 4)
+    peek("true"); peek("false"); time.sleep(2); assert get("hide-mode") == "'none'"      # a choice made meanwhile stands
+    put("hide-mode", "window-dodge"); time.sleep(.5); peek("true"); program.kill(); program.wait(); assert get("hide-mode") == "'none'"
+    modes(); s.until(lambda: get("hide-mode") == "'window-dodge'", "a peek cut short is put right", 6)
+
+def dock_zoom(s):
+    """With a real Plank: the raised zoom limit is taken, the stage strip's zoom stays its own, and removing it puts 200 back."""
+    s.env["GSETTINGS_BACKEND"] = "keyfile"
+    schema = "net.launchpad.plank.dock.settings:/net/launchpad/plank/docks/dock1/"
+    script = lambda *a: subprocess.run([HERE + "/../../scripts/dock-zoom.sh", *a], env=s.env, check=True)
+    put = lambda k, v: subprocess.run(["gsettings", "set", schema, k, v], env=s.env, capture_output=True).returncode == 0
+    get = lambda: subprocess.run(["gsettings", "get", schema, "zoom-percent"], env=s.env, capture_output=True, text=True).stdout.strip()
+    stage = lambda: subprocess.run(["kreadconfig6", "--file", "kwinrc", "--group", "Script-lmux-stage", "--key", "zoom"], env=s.env, capture_output=True, text=True).stdout.strip()
+    assert not put("zoom-percent", "280"); script()
+    assert put("zoom-enabled", "true") and put("zoom-percent", "280") and not put("zoom-percent", "290")
+    stage_put(s, zoom="600", linkZoom="0")
+    s.start(["/usr/bin/python3", HERE + "/../../bin/modes"], s.env); plank = s.start(["plank"], s.env)
+    s.until(lambda: s.js("return workspace.windowList().some(w=>w.dock)"), "plank", 60)
+    put("icon-size", "40"); put("zoom-percent", "250"); time.sleep(2); assert stage() == "600", ("the strip's zoom is its own", stage())
+    put("zoom-percent", "280"); stage_put(s, linkZoom="1"); put("zoom-percent", "260"); s.until(lambda: stage() == "260", "a linked zoom to follow")
+    put("zoom-percent", "280")
+    plank.terminate(); plank.wait(); script("remove"); assert get() == "200" and not put("zoom-percent", "280"), get()
+
+def stage_beside(s):
+    """With a real Plank: the strip shares its edge in one row, is dragged along it, stays clear of it, and tiling leaves room."""
+    s.env["GSETTINGS_BACKEND"] = "keyfile"
+    put = lambda k, v: subprocess.run(["gsettings", "set", "net.launchpad.plank.dock.settings:/net/launchpad/plank/docks/dock1/", k, v], env=s.env, check=True)
+    s.start(["/usr/bin/python3", HERE + "/../../bin/modes"], s.env)     # says where the Dock is, and keeps the dragged spot
+    put("position", "left"); s.start(["plank"], s.env); s.until(lambda: s.js("return workspace.windowList().some(w=>w.dock)"), "plank", 60)
+    for c, t in ("AppA", "a1"), ("AppB", "b1"), ("AppC", "c1"): s.open(c, t)
+    dock = lambda: [int(v) for v in s.bus("org.lmux.Modes", "/", "org.lmux.Modes", "DockSpan").split('"')[1].split(",")]
+    get = lambda k: subprocess.run(["kreadconfig6", "--file", "kwinrc", "--group", "Script-lmux-stage", "--key", k], env=s.env, capture_output=True, text=True).stdout.strip()
+    vertical = lambda: strip(s)[3] > strip(s)[2]
+    def clear(what):   # the strip is a short one at the screen's edge, and not over the Dock
+        d, g = dock(), strip(s); i, n = (1, 3) if vertical() else (0, 2)
+        assert g[n] < 500 and (g[i] + g[n] <= d[i] or g[i] >= d[i] + d[n]), (what, g, d)
+        assert (g[0] == 0 if vertical() else g[1] + g[3] == 1000), (what, g)
+        return g
+    strip = lambda s: s.js("return workspace.windowList().filter(w=>!w.managed&&!w.hidden&&String(w.caption)!=='lmux-stage-lens'&&w.frameGeometry.width>20).map(w=>{var g=w.frameGeometry;return [g.x,g.y,g.width,g.height]})[0]")
+    s.focus("a1"); stage_put(s, loginMode="1", sideBeside="0", shareEdge="0", iconSize="48", at0="0"); time.sleep(3)
+    g = clear("left edge")
+    s.focus("a1"); was = (shown(s), strip(s)); hover(s, 800, 500)
+    # drag it to the far end, then back over the Dock: it stays clear and the spot is kept
+    drag = lambda a, b: (subprocess.run(["/usr/bin/python3", HERE + "/press.py", "--drag", *map(str, (*a, *b))], env=s.env, check=True), time.sleep(2))
+    drag((g[0] + 20, g[1] + 40), (20, 990)); assert int(get("at0")) == 100 and shown(s) == was[0], (get("at0"), shown(s))
+    g = clear("dragged to the end"); assert g[1] + g[3] >= 990, g
+    hover(s, 800, 500); drag((g[0] + 20, g[1] + 40), (20, 475)); assert get("at0") == "50", get("at0")
+    hover(s, 800, 500); g = clear("dropped on the Dock")
+    stage_put(s, at0="100"); time.sleep(1.5); assert clear("at the end")[1] > 500
+    before = shown(s); click(s, 20, strip(s)[1] + 40); assert shown(s) != before, shown(s)   # a click still picks
+    hover(s, 800, 500)
+    # the Dock can still be used
+    d = dock(); hover(s, d[0] + 10, d[1] + d[3] // 2); assert lens(s) is None, lens(s); hover(s, 800, 500)
+    # tiling keeps clear of the strip as of the Dock
+    s.key("Tile All"); time.sleep(3); front = [w for t, w in s.state().items() if t and not w["min"]][0]["g"]
+    assert front[0] >= strip(s)[2] and front[0] <= strip(s)[2] + 24, (front, strip(s), d); s.key("Tile Off"); time.sleep(1)
+    # Ctrl+drag moves the Dock itself; without Ctrl it stays
+    off = lambda: subprocess.run(["gsettings", "get", "net.launchpad.plank.dock.settings:/net/launchpad/plank/docks/dock1/", "offset"], env=s.env, capture_output=True, text=True).stdout.strip()
+    def pull(by, *key):
+        d = dock(); x, y = d[0] + d[2] // 3, d[1] + d[3] // 2
+        subprocess.run(["/usr/bin/python3", HERE + "/press.py", "--drag", str(x), str(y), str(x), str(y + by), *key], env=s.env, check=True); time.sleep(.3)
+        told = "IsViewable" in subprocess.run(["xwininfo", "-name", "lmux-message"], env=s.env, capture_output=True, text=True).stdout
+        time.sleep(3.2); hover(s, 800, 500); return told
+    d = dock(); assert pull(150, "+Control_L") is False; pull(-150, "+Control_L"); time.sleep(.5)     # Ctrl needs no reminder
+    d = dock(); assert pull(150), "a reminder"; assert off() == "0" and dock() == d, ("a plain drag", off(), dock())
+    assert not pull(100), "not again so soon"
+    pull(150, "+Control_L"); assert int(off()) > 10 and abs(dock()[1] - d[1] - 150) < 12, ("Ctrl+drag", off(), d, dock())
+    pull(-150, "+Control_L"); assert off() == "0", ("back to the middle", off())
+    # along the bottom, in one row
+    put("position", "bottom"); stage_put(s, side="3", shareEdge="3", at3="0"); time.sleep(4); assert not vertical(), strip(s); clear("bottom edge")
+    # as tall as the Dock at every size, growing as well as shrinking
+    for size in "80", "32", "96":
+        hover(s, 800, 500); put("icon-size", size); time.sleep(5); d, g = dock(), strip(s); assert abs(g[3] - d[3]) <= 1 and g[3] > int(size), (size, g, d)
+    put("icon-size", "48"); time.sleep(3)
+    # and drawn like it: a pixel of the bar beside an icon is the colour of the Dock's
+    hover(s, 800, 500)
+    look = lambda: s.bus("org.lmux.Modes", "/", "org.lmux.Modes", "DockLook").split('"')[1].split(";")
+    d, g = dock(), strip(s); assert len(look()) == 6, look()
+    was = look()[0]; put("theme", "Matte"); s.until(lambda: look()[0] != was, "the new theme to be read", 8); time.sleep(3)
+    subprocess.run(["/usr/bin/python3", "-c", "import sys,gi;gi.require_version('Gdk','3.0');from gi.repository import Gdk;w=Gdk.get_default_root_window();"
+        "Gdk.pixbuf_get_from_window(w,0,0,w.get_width(),w.get_height()).savev(sys.argv[1],'png',[],[])", s.dir + "/skin.png"], env=s.env, check=True)
+    gi.require_version("GdkPixbuf", "2.0"); from gi.repository import GdkPixbuf
+    p = GdkPixbuf.Pixbuf.new_from_file(s.dir + "/skin.png"); px = lambda x, y: tuple(p.get_pixels()[y * p.get_rowstride() + x * p.get_n_channels():][:3])
+    d, g = dock(), strip(s); a, b = (px(r[0] + 3, r[1] + r[3] - 6) for r in (d, g))
+    assert max(abs(i - j) for i, j in zip(a, b)) <= 6 and sum(a) > 100, (a, b, d, g, look())
+    # and its icons stand as close as the Dock's: the two waiting apps (the third is on the stage) take two of its steps
+    step = int(look()[5].split(",")[0]); assert step > 0 and abs(g[2] - 2 * step) <= 2 * int(look()[5].split(",")[1]) + 2, (g, look()[5])
+    if os.environ.get("LMUX_SHOTS"): shutil.copy(s.dir + "/skin.png", os.environ["LMUX_SHOTS"] + "/skin.png")
+    # the Dock moves away: the whole edge is the strip's again
+    put("position", "right"); time.sleep(4); assert strip(s)[0] == 0 and strip(s)[3] >= 998, strip(s)
 
 def login_all(s):
     s.open("AppA", "a1"); s.open("AppB", "b1", "max"); s.tiled("a1", "b1", gap=20)
@@ -374,11 +558,11 @@ SCENARIOS = {"all_apps": (all_apps, {}), "controls": (controls, {}), "app_leave"
     "app_move": (app_move, {}), "app_move_full": (app_move_full, {"otherApps": 1}),
     "settings_change": (settings_change, {}), "real_keys": (real_keys, {}),
     "dock_space": (dock_space, {}), "stage": (stage, {}), "stage_quit": (stage_quit, {}), "stage_tiled": (stage_tiled, {"loginMode": 1}),
-    "stage_settings": (stage_settings, {}), "stage_places": (stage_places, {}), "scratchpad": (scratchpad, {"loginMode": 1}), "workspace_keys": (workspace_keys, {}), "reports": (reports, {}),
+    "stage_settings": (stage_settings, {}), "stage_places": (stage_places, {}), "stage_zoom": (stage_zoom, {}), "stage_edges": (stage_edges, {}), "stage_dock": (stage_dock, {}), "stage_beside": (stage_beside, {}), "dock_zoom": (dock_zoom, {}), "dock_hidden": (dock_hidden, {}), "scratchpad": (scratchpad, {"loginMode": 1}), "workspace_keys": (workspace_keys, {}), "reports": (reports, {}),
     "login_all": (login_all, {"loginMode": 1, "gap": 20, "neverTile": "never"}),
     "login_per": (login_per, {"loginMode": 2, "workspaceModes": "off,all,app,off"})}
 
-REAL = ("real_keys", "stage", "stage_quit", "stage_settings", "stage_places", "workspace_keys")
+REAL = ("real_keys", "stage", "stage_quit", "stage_settings", "stage_places", "stage_dock", "stage_beside", "dock_zoom", "dock_hidden", "stage_zoom", "stage_edges", "workspace_keys")
 
 def run(name):
     f, config = SCENARIOS[name]; s = Session.__new__(Session); s.procs = []; t = time.time(); err = None

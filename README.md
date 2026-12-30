@@ -71,8 +71,8 @@ and leaves the others alone. Press again and each window goes back to where it w
 
 <img src="docs/images/stage.webp" alt="One app in the centre, with the other apps waiting as icons on the left">
 
-**Super+A** clears the stage. The app you are using stays in the centre and the others wait in a slim strip, on whichever edge
-of the screen you like. [More](docs/guide.md#stage-manager)
+**Super+A** clears the stage. The app you are using stays in the centre and the others wait in a strip that acts like a second dock, magnifying under the pointer. It keeps off
+your Dock's edge and can hide like the Dock does, or you can switch with the Dock itself. [More](docs/guide.md#stage-manager)
 
 ### Every window at a glance
 
@@ -147,9 +147,19 @@ Decide where an app opens, how big, and whether it is tiled.
 
 ### Always know which mode is on
 
-**[Icons in the panel](docs/guide.md#modes-icons-and-messages)** show when Stage Manager, tiling or the scratchpad is on. Click one for
-quick settings, where you can change it. And when a key switches a mode, large text in the middle of the screen says so, with the key
+**[Icons in the panel](docs/guide.md#modes-icons-and-messages)** show when Stage Manager, tiling or the scratchpad is on, next to a quick
+settings icon that is always there. Click any of them for quick settings, where you can change it. And when a key switches a mode, large text in the middle of the screen says so, with the key
 that undoes it. Prefer small notifications, or none? That is in the settings.
+
+**Icon missing?** A mode's icon shows only while that mode is on, so first turn the mode on (Super+A for Stage
+Manager). If it still does not appear, or the quick settings icon is gone, start the program that draws the icons again. From the repository folder:
+
+```bash
+kill "$(cat "$XDG_RUNTIME_DIR/linux-macos-ux/modes.lock")" 2>/dev/null; sleep 1   # stop the old one, if any
+setsid -f bin/modes >/dev/null 2>&1                                               # start it; closing the terminal is fine
+```
+
+It also starts by itself at the next login.
 
 ## Find anything, do anything
 

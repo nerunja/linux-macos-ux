@@ -70,7 +70,7 @@ def warmth():
 
 
 def set_night(on=None, kelvin=None):
-    put = lambda k, v: run("kwriteconfig6", "--file", "kwinrc", "--group", "NightColor", "--key", k, v)
+    put = lambda k, v: run("kwriteconfig6", "--notify", "--file", "kwinrc", "--group", "NightColor", "--key", k, v)    # KWin only hears announced changes
     if on is not None:
         put("Active", "true" if on else "false")
         if not run("kreadconfig6", "--file", "kwinrc", "--group", "NightColor", "--key", "Mode"):
@@ -88,6 +88,49 @@ def stage_on():
     if lmux.WAYLAND:
         return lmux.screen().staged()
     return "IsViewable" in run("xwininfo", "-name", "lmux-stage")
+
+
+# --- where the Dock and Stage Manager's strip go, and when they hide ---
+
+LEFT, RIGHT, TOP, BOTTOM = range(4)  # as Stage Manager numbers its edges
+EDGES = {"left": LEFT, "right": RIGHT, "top": TOP, "bottom": BOTTOM}
+
+
+def dock(*args):
+    return run(f"{lmux.BIN}/dock", *args)
+
+
+def stage_installed():
+    return any(os.path.isdir(d + "/kwin/scripts/lmux-stage") for d in [GLib.get_user_data_dir(), *GLib.get_system_data_dirs()])
+
+
+def stage_get(key, default=0):
+    got = lmux.stage_read(key)
+    return int(got) if got.isdigit() else default
+
+
+def stage_set(key, value):
+    lmux.stage_write({key: value})
+
+
+def set_dock_size(plank, pixels):
+    plank.set_int("icon-size", pixels)
+    Gio.Settings.sync()
+
+
+def set_dock_zoom(plank, percent):
+    plank.set_boolean("zoom-enabled", percent > 100)
+    if percent > 100:
+        plank.set_int("zoom-percent", percent)
+    Gio.Settings.sync()
+
+
+def strip_edge(on_dock):
+    """Where the strip is; on_dock is the Dock's edge, or None. The same rule as stripEdge in stage/."""
+    pick = stage_get("sideBeside", BOTTOM) if on_dock in (LEFT, RIGHT) else stage_get("side", LEFT)
+    if on_dock is None or pick != on_dock or lmux.stage_read("shareEdge") == str(on_dock):
+        return pick
+    return BOTTOM if on_dock in (LEFT, RIGHT) else LEFT
 
 
 def ask_scripts(told):
@@ -160,13 +203,13 @@ class Panel(Gtk.Window):
         if visual:
             self.set_visual(visual)
         lmux.style(self)
-        self.box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin=18)
+        self.box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=9, margin=18)
         self.add(self.box)
         self.busy, self.waiting = False, {}
         self.sound()
         self.screen_light()
         self.switches()
-        self.dock_hides()
+        self.placing()
         self.status()
         self.row([self.button(t, None, lambda _, c=c: self.leave(c)) for t, c in MORE if GLib.find_program_in_path(c[0])])
         self.power()
@@ -210,7 +253,7 @@ class Panel(Gtk.Window):
 
     def slider(self, text, low, high, step, value, do):
         r = Gtk.Box(spacing=12)
-        r.pack_start(Gtk.Label(label=text, xalign=0, width_chars=11), False, False, 0)
+        r.pack_start(Gtk.Label(label=text, xalign=0, width_chars=17), False, False, 0)
         s = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, low, high, step)
         s.set_draw_value(False)
         s.set_value(value)
@@ -237,7 +280,7 @@ class Panel(Gtk.Window):
             pick.set_active_id(next((i for i, _, d in found if d), None))
             pick.connect("changed", lambda c: run("wpctl", "set-default", c.get_active_id()))
             r = Gtk.Box(spacing=12)
-            r.pack_start(Gtk.Label(label="Output", xalign=0, width_chars=11), False, False, 0)
+            r.pack_start(Gtk.Label(label="Output", xalign=0, width_chars=17), False, False, 0)
             r.pack_start(pick, True, True, 0)
             self.box.add(r)
 
@@ -267,44 +310,168 @@ class Panel(Gtk.Window):
         for c in self.warm.get_children():
             c.show()
 
-    def dock_hides(self):
-        """When the dock hides; greyed out while the dock is off."""
-        r = self.hides = Gtk.Box(spacing=12)
-        r.pack_start(Gtk.Label(label="Dock hides", xalign=0, width_chars=11), False, False, 0)
-        r.choices = Gtk.Box(spacing=8, homogeneous=True)
-        for label, value, tip in (("Never", "off", "Always show the dock"), ("When needed", "smart", "Hide it when a window needs the space"),
-                                  ("Always", "on", "Hide it until the pointer touches its edge")):
-            b = self.button(label, None, self.hide_dock)
-            b.value = value
-            b.tip = tip
-            r.choices.add(b)
-        r.pack_start(r.choices, True, True, 0)
+    def choices(self, title, options, pick):
+        """A label and a button for each (text, value, tip); pick(value) runs when another one is clicked."""
+        r = Gtk.Box(spacing=12)
+        r.pack_start(Gtk.Label(label=title, xalign=0, width_chars=17), False, False, 0)
+        box = Gtk.Box(spacing=8, homogeneous=True)
+        r.buttons = []
+        for text, value, tip in options:
+            b = self.button(text, None, lambda b: b.on or pick(b.value))
+            b.value, b.tip = value, tip
+            box.add(b)
+            r.buttons.append(b)
+        r.pack_start(box, True, True, 0)
         self.box.add(r)
         r.show_all()
         r.set_no_show_all(True)
-        self.paint_hides()
+        return r
 
-    def paint_hides(self):
-        on = run(f"{lmux.BIN}/dock", "status") == "on"
-        now = run(f"{lmux.BIN}/dock", "autohide")  # nothing if no dock is installed
-        for b in self.hides.choices.get_children():
-            b.set_sensitive(on)
-            b.set_tooltip_text(b.tip if on else "Turn on the dock first")
-            b.on = on and b.value == ("smart" if now == "app" else now)  # app: for the current app's windows only, set in the search
+    def lit(self, row, now, no=lambda value: None):
+        """Light the button for `now`. no(value) says why one cannot be used."""
+        for b in row.buttons:
+            why = no(b.value)
+            b.set_sensitive(not why)
+            b.set_tooltip_text(why or b.tip)
+            b.on = not why and b.value == now
             self.paint(b)
-        self.hides.set_visible(bool(now))
 
-    def hide_dock(self, b):
-        if not b.on:
-            run(f"{lmux.BIN}/dock", "autohide", b.value)
-            self.paint_hides()
+    def placing(self):
+        """The rows for the Dock and Stage Manager's strip. They stay, greyed out, while they cannot be used."""
+        self.rows = {}
+        self.rows["dock side"] = self.choices("Dock side", [(x.title(), x, f"Put the dock at the {x}") for x in ("left", "bottom", "right")],
+                                              lambda v: self.change(dock, "place", v))
+        self.rows["dock hides"] = self.choices("Dock hides", [("Never", "off", "Always show the dock"),
+                                              ("When needed", "smart", "Hide it when a window needs the space"),
+                                              ("Always", "on", "Hide it until the pointer touches its edge")],
+                                              lambda v: (self.peek(False), self.change(dock, "autohide", v)))
+        if stage_installed():
+            self.rows["switcher"] = self.choices("Stage uses", [("Strip", 0, "Stage Manager's own strip of the other apps"),
+                                                ("Dock", 1, "No strip: pick apps in the Dock")], self.use)
+            self.rows["strip side"] = self.choices("Stage strip side", [("Left", LEFT, "Put the stage strip at the left"), ("Bottom", BOTTOM, "Put the stage strip at the bottom"),
+                                                  ("Right", RIGHT, "Put the stage strip at the right")], self.side)
+            self.rows["strip hides"] = self.choices("Stage strip hides", [("Never", 0, "Always show the stage strip"),
+                                                   ("When needed", 1, "Hide it when a window needs the space"),
+                                                   ("Always", 2, "Hide it until the pointer touches its edge")],
+                                                   lambda v: self.change(stage_set, "hide", v))
+        self.sizes()
+        self.repaint()  # after sizes(): it greys the Dock's slider out too
+
+    def sizes(self):
+        """Icon size and zoom, one each for the Dock and the strip, and a button for each pair to move together."""
+        plank = lmux.plank()
+        if plank:  # Plank cannot be dragged, so this moves it along its edge
+            def move(v):
+                plank.set_string("alignment", "center")  # which the offset counts from
+                plank.set_int("offset", int(v))
+                Gio.Settings.sync()
+                self.peek(True)     # a hiding Dock comes out to be seen
+            self.dock_place = self.slider("Dock position", -100, 100, 5, plank.get_int("offset"), move)
+            self.dock_place.get_children()[0].set_tooltip_text("Or hold Ctrl and drag the dock")
+        if plank:
+            docked = self.slider("Dock icons", 24, 128, 4, plank.get_int("icon-size"), lambda v: set_dock_size(plank, int(v)))
+        strip = self.slider("Stage strip icons", 24, 128, 4, stage_get("iconSize", 48), lambda v: stage_set("iconSize", int(v)))
+        if plank:
+            self.link("linkSizes", "1", "Move both icon sizes together, to the same value", docked, strip, lambda: plank.get_int("icon-size"))
+        tens = lambda v: int(round(v / 10)) * 10
+        if plank:
+            zoomed = lambda: plank.get_int("zoom-percent") if plank.get_boolean("zoom-enabled") else 100
+            docked = self.slider("Dock zoom", 100, lmux.plank_max(plank), 10, zoomed(), lambda v: set_dock_zoom(plank, tens(v)))
+        strip = self.slider("Stage strip zoom", 100, 600, 10, stage_get("zoom", 150), lambda v: stage_set("zoom", tens(v)))
+        if plank:
+            tip = f"Move both zooms together. They stop at the Dock's {lmux.plank_max(plank)}%"
+            self.link("linkZoom", "1", tip, docked, strip, zoomed)
+
+    def link(self, key, default, tip, docked, strip, now):
+        """A button that keeps a Dock slider and a strip slider at the same value. now: the Dock's, as it stands."""
+        a, b = docked.get_children()[1], strip.get_children()[1]
+        button = Gtk.ToggleButton(label="Link", active=(lmux.stage_read(key) or default) == "1")
+        button.set_tooltip_text(tip)
+        def follow(moved, other):
+            if not button.get_active():
+                return
+            both = min(moved.get_value(), other.get_adjustment().get_upper())   # no further than the shorter of the two goes
+            for scale in moved, other:
+                if scale.get_value() != both:
+                    scale.set_value(both)
+        def toggled(_):
+            stage_set(key, int(button.get_active()))
+            if button.get_active():     # linking again takes the Dock's value, which may have been changed elsewhere
+                a.set_value(now())
+                follow(a, b)
+        a.connect("value-changed", follow, b)
+        b.connect("value-changed", follow, a)
+        button.connect("toggled", toggled)
+        # one tall button beside the two, so that it is seen to belong to both and they are the same length
+        pair, two = Gtk.Box(spacing=12), Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=9)
+        for row in docked, strip:
+            self.box.remove(row)
+            two.add(row)
+        pair.pack_start(two, True, True, 0)
+        pair.pack_start(button, False, False, 0)
+        self.box.add(pair)
+
+    def repaint(self):
+        r = self.rows
+        hides = dock("autohide")  # nothing if no dock is installed
+        on = dock("status") == "on"
+        edge = (dock("place").split() or [""])[0] if hides else ""
+        off = None if on else "Turn on the dock first"
+        r["dock side"].set_visible(bool(hides))
+        self.lit(r["dock side"], edge, lambda _: off)
+        if getattr(self, "dock_place", None):
+            self.dock_place.set_sensitive(on)
+            self.dock_place.set_tooltip_text(None if on else "Turn on the dock first")
+        r["dock hides"].set_visible(bool(hides))
+        self.lit(r["dock hides"], "smart" if hides == "app" else hides, lambda _: off)  # app: the current app's windows only, set in the search
+        if "switcher" not in r:
+            return
+        switcher = stage_get("switcher")
+        self.lit(r["switcher"], switcher, lambda v: "Install the dock first" if v and not hides else None)
+        unused = "The Dock is in use instead" if switcher and on else None
+        taken = EDGES.get(edge) if on else None
+        self.lit(r["strip side"], strip_edge(taken), lambda _: unused)
+        self.lit(r["strip hides"], stage_get("hide"), lambda _: unused)
+
+    def peek(self, on):
+        Gio.bus_get_sync(Gio.BusType.SESSION, None).call(lmux.MODES, "/", lmux.MODES, "Peek", GLib.Variant("(b)", (on,)),
+                                                         None, Gio.DBusCallFlags.NONE, -1, None, None)
+
+    def change(self, do, *args):
+        do(*args)
+        self.repaint()
+
+    def side(self, edge):
+        on = EDGES.get(dock("place").split()[0]) if dock("status") == "on" else None
+        values = {"sideBeside" if on in (LEFT, RIGHT) else "side": edge}
+        if edge == on:  # side by side with the Dock
+            values["shareEdge"] = edge
+        self.change(lmux.stage_write, values)
+
+    def use(self, switcher):
+        stage_set("switcher", switcher)
+        if switcher and dock("status") != "on":  # it cannot be picked from a Dock that is not there
+            self.turn_dock_on()
+        self.repaint()
+
+    def turn_dock_on(self):
+        self.busy = True  # the panel restarts, which takes the focus away
+
+        def work():
+            run(f"{lmux.BIN}/dock", "on", timeout=30)
+            GLib.idle_add(done)
+
+        def done():
+            self.busy = False
+            self.repaint()
+        threading.Thread(target=work, daemon=True).start()
 
     def status(self):
         """A line of buttons each, shown once the KWin script has answered."""
         rows, choices = {}, []
         for kind in "tiling", "scratchpad":
             r = Gtk.Box(spacing=12)
-            name = Gtk.Label(xalign=0, width_chars=11)
+            name = Gtk.Label(xalign=0, width_chars=17)
             r.pack_start(name, False, False, 0)
             value = Gtk.Box(spacing=8, homogeneous=True)
             does = [lambda b, a=a: self.tile(b, a) for a in ("Tile Off", "Set Tile All", "Set Tile Front App")] \
@@ -377,7 +544,7 @@ class Panel(Gtk.Window):
             self.busy = False
             b.set_sensitive(True)
             if text == "Dock":
-                self.paint_hides()
+                self.repaint()
         threading.Thread(target=work, daemon=True).start()
 
     def power(self):

@@ -98,7 +98,7 @@ def quick_settings(s):
     g = s.state()["Quick settings"]["g"]; assert g[0] + g[2] <= 1600 and g[1] < 40, g
     s.press("Right"); assert "wpctl set-volume" in calls(s), calls(s)
     for want, x in ("nmcli radio wifi off", .13), ("bluetoothctl power on", .37):
-        y = g[1] + g[3] * .28
+        y = g[1] + 147
         mouse(s, "--click", int(g[0] + g[2] * x), int(y)); assert want in calls(s), (want, calls(s), g)
     # power asks first
     y = int(g[1] + g[3] - 50); x = int(g[0] + g[2] * .9)
@@ -117,14 +117,16 @@ def quick_settings(s):
     p = begin(s, "quick-settings", wait=2.5); shot(s, "quick-settings-status")
     g = s.state()["Quick settings"]["g"]
     for x, want in (.59, "all apps"), (.59, "all apps"), (.84, "only AppA"), (.335, "off"):   # the second click keeps it
-        mouse(s, "--click", int(g[0] + g[2] * x), int(g[1] + g[3] * .61)); shot(s, "quick-settings-tiling")
+        mouse(s, "--click", int(g[0] + g[2] * x), g[1] + 737); shot(s, "quick-settings-tiling")
         assert status()[1] == "Tiling: " + want and p.poll() is None, (want, status(), g)
     s.press("Escape"); s.focus("a1"); s.press("Super_L", "Shift_L", "s")
     p = begin(s, "quick-settings", wait=2.5); g = s.state()["Quick settings"]["g"]
-    press = lambda: mouse(s, "--click", int(g[0] + g[2] * .59), int(g[1] + g[3] * .704))
+    press = lambda: mouse(s, "--click", int(g[0] + g[2] * .59), g[1] + 786)
     press(); shot(s, "quick-settings-pad"); assert status()[2] == "Scratchpad: a1 (hidden)" and p.poll() is None, (status(), g)
     press(); s.until(lambda: p.poll() is not None, "panel to close"); assert status()[2] == "Scratchpad: a1 (showing)", status()
     cmd(s, "quick-settings", "--flip", "Night light"); assert subprocess.run(["kreadconfig6", "--file", "kwinrc", "--group", "NightColor", "--key", "Active"], env=s.env, capture_output=True, text=True).stdout == "true\n"
+    lit = lambda: s.bus("org.kde.KWin", "/org/kde/KWin/NightLight", "org.freedesktop.DBus.Properties", "Get", "ss", "org.kde.KWin.NightLight", "enabled").split()[-1:] == ["true"]
+    s.until(lit, "KWin to act on it, not only the file"); cmd(s, "quick-settings", "--flip", "Night light"); s.until(lambda: not lit(), "and off again")
     cmd(s, "quick-settings", "--power", "Lock"); cmd(s, "quick-settings", "--power", "Log out"); assert "xflock4" in calls(s) and calls(s).endswith("xfce4-session-logout \n"), calls(s)
     assert not errors(s), errors(s)
 
@@ -133,18 +135,64 @@ def dock_hides(s):
     open(s.dir + "/standins/plank", "w").write("#!/bin/sh\n"); os.chmod(s.dir + "/standins/plank", 0o755); state = s.dir + "/config/linux-macos-ux/dock-panels"
     subprocess.run(["xfconf-query", "-c", "xfce4-panel", "-p", "/panels", "-n", "-a", "-t", "int", "-s", "1", "-t", "int", "-s", "2"], env=s.env)
     begin(s, "quick-settings", wait=2.5); g = s.state()["Quick settings"]["g"]; at = lambda x, y: mouse(s, "--click", int(g[0] + g[2] * x), g[1] + y); now = lambda: cmd(s, "dock", "autohide")
-    was = now(); [at(x, 286) for x in (.84, .59, .335)]; assert now() == was; shot(s, "dock-hides-off")
-    at(.62, 224); s.until(lambda: os.path.exists(state), "the dock"); time.sleep(1); assert now() == "off"
-    for x, want in (.84, "on"), (.59, "smart"), (.335, "off"), (.84, "on"): at(x, 286); assert now() == want, want
-    shot(s, "dock-hides"); cmd(s, "dock", "autohide", "app"); s.press("Escape"); begin(s, "quick-settings", wait=2.5); at(.59, 286); assert now() == "app"   # already as needed, so it is kept
-    at(.62, 224); s.until(lambda: not os.path.exists(state), "the dock to go"); cmd(s, "dock", "on"); assert now() == "app"; cmd(s, "dock", "off")        # and remembered
+    was = now(); [at(x, 326) for x in (.84, .59, .335)]; assert now() == was; shot(s, "dock-hides-off")
+    at(.62, 218); s.until(lambda: os.path.exists(state), "the dock"); time.sleep(1); assert now() == "off"
+    for x, want in (.84, "on"), (.59, "smart"), (.335, "off"), (.84, "on"): at(x, 326); assert now() == want, want
+    shot(s, "dock-hides"); cmd(s, "dock", "autohide", "app"); s.press("Escape"); begin(s, "quick-settings", wait=2.5); at(.59, 326); assert now() == "app"   # already as needed, so it is kept
+    at(.62, 218); s.until(lambda: not os.path.exists(state), "the dock to go"); cmd(s, "dock", "on"); assert now() == "app"; cmd(s, "dock", "off")        # and remembered
     assert not errors(s), errors(s)
+
+def placing(s):
+    """The rows for the Dock's side and Stage Manager's strip."""
+    open(s.dir + "/standins/plank", "w").write("#!/bin/sh\n"); os.chmod(s.dir + "/standins/plank", 0o755); state = s.dir + "/config/linux-macos-ux/dock-panels"
+    subprocess.run(["xfconf-query", "-c", "xfce4-panel", "-p", "/panels", "-n", "-a", "-t", "int", "-s", "1", "-t", "int", "-s", "2"], env=s.env)
+    begin(s, "quick-settings", wait=2.5); g = s.state()["Quick settings"]["g"]; at = lambda x, y: mouse(s, "--click", int(g[0] + g[2] * x), g[1] + y)
+    get = lambda k: subprocess.run(["kreadconfig6", "--file", "kwinrc", "--group", "Script-lmux-stage", "--key", k], env=s.env, capture_output=True, text=True).stdout.strip()
+    side, uses, hides, left, middle, right = 424, 375, 473, .33, .59, .845
+    assert g[1] + g[3] <= 1000, g
+    at(left, 277); assert cmd(s, "dock", "place") == "bottom center"                       # greyed while the dock is off
+    at(right, side); at(right, hides); assert get("side") == "1" and get("hide") == "2"    # the strip's rows are not
+    at(.78, uses); s.until(lambda: os.path.exists(state), "the dock, for the stage to use"); time.sleep(1); assert get("switcher") == "1"
+    shot(s, "placing-dock"); at(left, side); at(left, hides); assert get("side") == "1" and get("hide") == "2"
+    at(.39, uses); assert get("switcher") == "0"
+    at(left, side); at(left, hides); assert get("side") == "0" and get("hide") == "0"
+    at(left, 277); assert cmd(s, "dock", "place") == "left center"
+    at(left, side); assert get("sideBeside") == "0" and get("shareEdge") == "0"           # the dock's edge: side by side with it
+    at(right, side); assert get("sideBeside") == "1" and get("side") == "0"
+    at(middle, side); assert get("sideBeside") == "3"; shot(s, "placing")
+    at(right, 277); assert cmd(s, "dock", "place") == "right center"
+    at(right, side); assert get("sideBeside") == "1" and get("shareEdge") == "1"; at(left, side); assert get("sideBeside") == "0"
+    at(middle, 277); assert cmd(s, "dock", "place") == "bottom center"; at(right, side); assert get("side") == "1"
+    drag_dock = lambda: mouse(s, "--drag", int(g[0] + g[2] * .6), g[1] + 519, int(g[0] + g[2] * .99), g[1] + 519)
+    drag_dock(); got = subprocess.run(["gsettings", "get", "net.launchpad.plank.dock.settings:/net/launchpad/plank/docks/dock1/", "offset"], env=s.env, capture_output=True, text=True).stdout.strip(); assert got == "100", got
+    plank = lambda *a: subprocess.run(["gsettings", *a[:1], "net.launchpad.plank.dock.settings:/net/launchpad/plank/docks/dock1/", *a[1:]], env=s.env, capture_output=True, text=True).stdout.strip()
+    drag = lambda to, y: mouse(s, "--drag", int(g[0] + g[2] * .6), g[1] + y, int(g[0] + g[2] * to), g[1] + y)
+    assert get("linkZoom") == "" and get("linkSizes") == ""; at(.91, 670); time.sleep(.5); assert get("linkZoom") == "0"     # both on until turned off
+    drag(.99, 562); drag(.99, 648); time.sleep(1.5)
+    assert [plank("get", k) for k in ("icon-size", "zoom-percent", "zoom-enabled")] == ["128", "200", "true"]
+    assert get("iconSize") == "128", ("linked sizes move together", get("iconSize"))
+    drag(.99, 691); time.sleep(1.5); assert get("zoom") == "600", get("zoom"); shot(s, "placing-sizes")
+    drag(.01, 648); time.sleep(1.5); assert plank("get", "zoom-enabled") == "false" and get("zoom") == "600"   # each zoom is its own
+    drag(.01, 691); assert get("zoom") == "100"
+    at(.91, 670); time.sleep(.5); assert get("linkZoom") == "1"
+    drag(.99, 691); time.sleep(1.5); assert get("zoom") == "200" and plank("get", "zoom-percent") == "200" and plank("get", "zoom-enabled") == "true", (get("zoom"), plank("get", "zoom-percent")); shot(s, "placing-linked")
+    drag(.01, 648); time.sleep(1.5); assert get("zoom") == "100" and plank("get", "zoom-enabled") == "false", get("zoom")
+    plank("set", "zoom-enabled", "true"); plank("set", "zoom-percent", "150"); s.until(lambda: get("zoom") == "150", "a linked zoom to follow the Dock's own settings")
+    at(.91, 670); time.sleep(.5); assert get("linkZoom") == "0"
+    at(.91, 583); time.sleep(.5); assert get("linkSizes") == "0"; drag(.01, 605); time.sleep(1.5)
+    assert get("iconSize") == "24" and plank("get", "icon-size") == "128", (get("iconSize"), plank("get", "icon-size"))
+    plank("set", "icon-size", "40"); time.sleep(1.5); assert get("iconSize") == "24", "unlinked, the strip keeps its own"
+    at(.91, 583); time.sleep(1); assert get("linkSizes") == "1" and get("iconSize") == plank("get", "icon-size"), (get("iconSize"), plank("get", "icon-size"))
+    plank("set", "icon-size", "56"); s.until(lambda: get("iconSize") == "56", "the strip to follow the Dock's own settings")
+    assert get("barColor").startswith("#") and len(get("textColor")) == 7, (get("barColor"), get("textColor"))
+    cmd(s, "dock", "off"); assert not errors(s), errors(s)
 
 def modes(s):
     """Icons in the panel, and messages: large, small or none."""
-    told = live.listen(s, "tray"); icons = lambda: ([m[1] for m in told() if m[0] == "icons"] or [{}])[-1]; notes = lambda: [m[1:] for m in told() if m[0] == "note"]
+    told = live.listen(s, "tray"); every = lambda: ([m[1] for m in told() if m[0] == "icons"] or [{}])[-1]; icons = lambda: {k: v for k, v in every().items() if k != "lmux-quick"}; notes = lambda: [m[1:] for m in told() if m[0] == "note"]
     shows = lambda: "IsViewable" in subprocess.run(["xwininfo", "-name", "lmux-message"], env=s.env, capture_output=True, text=True).stdout
     s.env["LMUX_TRAY"] = "new"; s.key("Tile All"); p = begin(s, "modes"); s.until(lambda: icons() == {"lmux-tiling": "Tiling: all apps"}, "an icon for what was on before"); assert not shows()
+    s.until(lambda: every().get("lmux-quick") == "Quick settings", "the icon that is always there")
     assert subprocess.run([BIN + "modes"], env=s.env, timeout=10).returncode == 0     # a second one leaves at once
     s.open("AppA", "a1"); s.open("AppB", "b1"); s.focus("a1")
     s.key("Stage Manager"); assert shows() and active(s) == "a1"; time.sleep(.3); shot(s, "message")
@@ -158,8 +206,10 @@ def modes(s):
     assert cmd(s, "modes", "--messages") == "big"; cmd(s, "modes", "--messages", "small"); s.key("Tile Off"); s.until(lambda: notes() == [["Tiling: off", "Super+Alt+T tiles all apps"]], "small message"); assert not shows()
     cmd(s, "modes", "--say", "--a <b>", "x & <y>"); s.until(lambda: notes()[-1] == ["--a <b>", "x &amp; &lt;y&gt;"], "text with signs in it")
     cmd(s, "modes", "--messages", "off"); s.key("Tile All"); s.until(lambda: "lmux-tiling" in icons(), "icon"); assert not shows() and len(notes()) == 2
-    # a click on an icon opens quick settings
-    s.bus([m for m in told() if m[0] == "icons" and len(m) == 3][-1][2], "/StatusNotifierItem", "org.kde.StatusNotifierItem", "Activate", "ii", "1", "1")
+    # with every mode off the quick settings icon stays, and a click on it opens them
+    s.key("Tile Off"); s.key("Stage Manager"); s.press("Super_L", "s"); s.press("Super_L", "Shift_L", "s")
+    s.until(lambda: list(every()) == ["lmux-quick"], "only the quick settings icon")
+    s.bus([m for m in told() if m[0] == "icons" and len(m) == 3 and list(m[1])[-1] == "lmux-quick"][0][2], "/StatusNotifierItem", "org.kde.StatusNotifierItem", "Activate", "ii", "1", "1")
     s.until(lambda: "Quick settings" in s.state(), "quick settings")
     assert not errors(s), errors(s); assert p.poll() is None
 
@@ -475,7 +525,7 @@ def thunar(s):
     assert not [t for t in s.state() if t.endswith(".txt")]
     s.press("Control_L", "l"); s.press("space"); time.sleep(1); assert not [t for t in s.state() if t.endswith(".txt")], "Space in the location bar opened a file"
 
-SCENARIOS = {f.__name__: f for f in (thunar, file_search, gear, capture, delayed, clipboard, quick_look, workspaces, quick_settings, dock_hides, modes, timers, jump, focus, zones, side_zones, snap, snapbar, answers, look, rules, colours, undo)}
+SCENARIOS = {f.__name__: f for f in (thunar, file_search, gear, capture, delayed, clipboard, quick_look, workspaces, quick_settings, dock_hides, placing, modes, timers, jump, focus, zones, side_zones, snap, snapbar, answers, look, rules, colours, undo)}
 live.SCENARIOS = {n: ((lambda s, f=f: (prepare(s), f(s))), {}) for n, f in SCENARIOS.items()}
 if __name__ == "__main__":
     names = sys.argv[1:] or list(SCENARIOS)

@@ -41,6 +41,34 @@ def start(*cmd, **kw):
                             start_new_session=True, **kw)
 
 
+# --- Stage Manager's settings, and the Dock's, which its strip is made to match ---
+
+def stage_read(key, default=""):
+    return run("kreadconfig6", "--file", "kwinrc", "--group", "Script-lmux-stage", "--key", key) or default
+
+
+def stage_write(values, reload=True):
+    """Write what differs, and have Stage Manager read it."""
+    changed = {k: str(v) for k, v in values.items() if str(v) != stage_read(k)}
+    for key, value in changed.items():
+        run("kwriteconfig6", "--file", "kwinrc", "--group", "Script-lmux-stage", "--key", key, value)
+    if changed and reload:
+        run("busctl", "--user", "call", "org.kde.KWin", "/KWin", "org.kde.KWin", "reconfigure")
+
+
+def plank_max(plank):
+    """The most zoom Plank's settings take: 200, or more after scripts/dock-zoom.sh."""
+    return plank.get_property("settings-schema").get_key("zoom-percent").get_range().unpack()[1][1]
+
+
+def plank():
+    """The Dock's settings on X11, or None without Plank."""
+    name, source = "net.launchpad.plank.dock.settings", Gio.SettingsSchemaSource.get_default()
+    if WAYLAND or not source or not source.lookup(name, True):
+        return None
+    return Gio.Settings.new_with_path(name, "/net/launchpad/plank/docks/dock1/")
+
+
 def notify(title, text="", icon="dialog-information"):
     start("notify-send", "-a", "linux-macos-ux", "-i", icon, title, text)
 

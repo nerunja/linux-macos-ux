@@ -91,6 +91,7 @@ step "focus mode off" "$here/bin/focus-mode" off
 step "automatic colours off" "$here/bin/mac-look" auto off
 step "Mac look off" "$here/bin/mac-look" off
 step "dock off" "$here/bin/dock" off
+step "Dock zoom limit as it was" "$here/scripts/dock-zoom.sh" remove
 step "app rules removed" "$here/bin/app-rules" --remove-all
 step "clipboard recorder stopped" recorder
 step "mode icons and timers stopped" modes

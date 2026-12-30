@@ -35,7 +35,7 @@ function space(desktop) {
 }
 
 // The strip of Stage Manager and the bar of snapbar/, which on Wayland look like windows of an app without a name.
-function ours(w) { return !w.managed || (!appOf(w) && /^lmux-(stage|snapbar)$/.test(String(w.caption))); }
+function ours(w) { return !w.managed || (!appOf(w) && /^lmux-(stage|stage-lens|snapbar)$/.test(String(w.caption))); }
 
 function tileable(w) {
     return w && !ours(w) && !w.deleted && w.normalWindow && !w.transient && !w.modal && !w.specialWindow &&
@@ -72,6 +72,15 @@ function freeArea(screen, desktop) {
         workspace.windowList().forEach(function (w) {
             var g = w.frameGeometry;
             if (!ours(w) || w.hidden || String(w.caption) === "lmux-snapbar" || (appOf(w) && appOf(w).indexOf("kwin") !== 0)) return;
+            if (w.opacity < 1 && w.opacity > .98) { // Stage Manager's short strip at the screen's edge, beside the Dock
+                var s = strips[id];
+                if (g.height > g.width) {
+                    if (g.x + g.width / 2 < a.x + a.width / 2) s.left = Math.max(0, g.x + g.width - a.x);
+                    else s.right = Math.max(0, a.x + a.width - g.x);
+                } else if (g.y + g.height / 2 < a.y + a.height / 2) s.top = Math.max(0, g.y + g.height - a.y);
+                else s.bottom = Math.max(0, a.y + a.height - g.y);
+                return;
+            }
             if (g.y === a.y && g.height === a.height && g.width <= a.width / 3) {
                 if (g.x === a.x) strips[id].left = g.width;
                 else if (g.x + g.width === a.x + a.width) strips[id].right = g.width;

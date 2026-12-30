@@ -43,6 +43,10 @@ printf '[Desktop Entry]\nType=Application\nName=Clipboard history\nExec=%s --wat
   > "$cfg/autostart/lmux-clipboard.desktop"
 plasma || setsid -f "$here/bin/clipboard" --watch >/dev/null 2>&1 </dev/null   # does nothing if it already runs
 
+# The Dock's icons may grow further under the pointer. Before the next step, which reads the limit.
+"$here/scripts/dock-zoom.sh" || taken=1
+! pgrep -u "$UID" -x plank >/dev/null || echo "Dock zoom above 200% works once the Dock has restarted, or after the next login."
+
 # Mode icons and messages, in both desktops. An older copy may run, so start it afresh.
 printf '[Desktop Entry]\nType=Application\nName=Mode icons and messages\nExec=%s\nOnlyShowIn=XFCE;KDE;\n' "$here/bin/modes" \
   > "$cfg/autostart/lmux-modes.desktop"
