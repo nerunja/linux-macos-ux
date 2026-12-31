@@ -5,7 +5,7 @@
 Stage Manager and hot corners from the Mac. Snap layouts and clipboard history from Windows. Tiling and a scratchpad from
 Hyprland and Omarchy. Keep the Xfce or KDE Plasma you already have, and give its windows superpowers.
 
-![Tiling, Stage Manager, the window overview and search, one after the other](docs/images/demo.gif)
+![Tiling, Stage Manager with its magnifying strip, the strip beside the Dock, the window overview and a sum in the search](docs/images/demo.gif)
 
 **[Download the .deb](https://github.com/nerunja/linux-macos-ux/releases/latest)** · [Set it up](#setup) · [Read the guide](docs/guide.md)
 
@@ -71,8 +71,16 @@ and leaves the others alone. Press again and each window goes back to where it w
 
 <img src="docs/images/stage.webp" alt="One app in the centre, with the other apps waiting as icons on the left">
 
-**Super+A** clears the stage. The app you are using stays in the centre and the others wait in a strip that acts like a second dock, magnifying under the pointer. It keeps off
-your Dock's edge and can hide like the Dock does, or you can switch with the Dock itself. [More](docs/guide.md#stage-manager)
+**Super+A** clears the stage. The app you are using stays in the centre and the others wait in a strip that acts like a
+second dock: icons grow under the pointer, and it can stay, hide when a window needs the space, or always hide.
+[More](docs/guide.md#stage-manager)
+
+<img src="docs/images/stage-dock.webp" alt="The stage strip and the Dock side by side in one row at the bottom of the screen">
+
+- **Put it where you like.** Left, right or bottom, or drag it along the edge. It keeps off your Dock's edge unless you pick
+  that edge, and then the two share one row and look alike.
+- **Or use the Dock itself.** Choose **Stage uses: Dock** in quick settings and pick apps there instead.
+- **Size it.** Icon size and zoom for the strip and the Dock, moving together or each on its own.
 
 ### Every window at a glance
 
@@ -242,7 +250,7 @@ Screenshots to draw on, text out of a picture, colours, recordings and a delay.
 <img src="docs/images/quick.webp" alt="A panel with volume, switches and power buttons">
 
 **[Quick settings](docs/guide.md#quick-settings-and-focus-mode)** · Super+Esc · <sub>from macOS and Windows</sub><br>
-Sound, Wi-Fi, Bluetooth, night light and power in one panel.
+Night light, the Dock, the stage strip, tiling, sound, networks and power in one panel.
 
 </td>
 <td width="50%" valign="top">
